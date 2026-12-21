@@ -1,0 +1,6 @@
+{
+  "name": "KirimNota",
+  "description": "Aplikasi generator pesan format pengiriman dengan ekstraksi otomatis nominal nota, alamat shareloct, nomor penerima, dan status pelunasan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

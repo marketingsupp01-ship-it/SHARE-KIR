@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractImageFileFromClipboard,
+  extractPhoneFromText,
+  formatRupiah,
+  normalizePhoneNumber,
+  parseNominalInput,
+  parseShareloctText,
+  parseVCard,
+  toWhatsAppPhone,
+} from './parsers';
+import {
+  buildWhatsAppUrl,
+  calculateRemainingTagihan,
+  formatDeliveryTemplate,
+} from './templateFormatter';
+
+test('parseNominalInput parses Indonesian formatted currency and numbers', () => {
+  assert.equal(parseNominalInput('1500000'), 1500000);
+  assert.equal(parseNominalInput('Rp 1.500.000'), 1500000);
+  assert.equal(parseNominalInput('Rp 2.450.000,00'), 2450000);
+  assert.equal(parseNominalInput('750000.00'), 750000);
+  assert.equal(parseNominalInput(''), 0);
+});
+
+test('formatRupiah formats Indonesian currency cleanly', () => {
+  assert.equal(formatRupiah(1500000), 'Rp 1.500.000');
+  assert.equal(formatRupiah(0), 'Rp 0');
+});
+
+test('normalizePhoneNumber and toWhatsAppPhone standardize Indonesian numbers', () => {
+  assert.equal(normalizePhoneNumber('+62 812-3456-7890'), '081234567890');
+  assert.equal(normalizePhoneNumber('6281398765432'), '081398765432');
+  assert.equal(normalizePhoneNumber('81211112222'), '081211112222');
+  assert.equal(toWhatsAppPhone('0812-3456-7890'), '6281234567890');
+});
+
+test('extractPhoneFromText extracts phone and accompanying name', () => {
+  const result = extractPhoneFromText('Pak Budi\n+62 812-9988-7766');
+  assert.equal(result.phone, '081299887766');
+  assert.equal(result.name, 'Pak Budi');
+});
+
+test('parseVCard extracts contact name, phone, and address', () => {
+  const vcf = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Toko Sumber Rejeki',
+    'TEL;TYPE=CELL:+62 811-2233-4455',
+    'ADR;TYPE=WORK:;;Jl. Merdeka No. 12;Bandung;Jawa Barat;40111;Indonesia',
+    'END:VCARD',
+  ].join('\n');
+
+  const parsed = parseVCard(vcf);
+  assert.equal(parsed.name, 'Toko Sumber Rejeki');
+  assert.equal(parsed.phone, '081122334455');
+  assert.equal(parsed.address, 'Jl. Merdeka No. 12, Bandung, Jawa Barat, 40111, Indonesia');
+});
+
+test('parseShareloctText parses Google Maps URL, coordinates, and KML', () => {
+  const urlResult = parseShareloctText(
+    'Lokasi: Gudang Utama\nhttps://maps.google.com/?q=-6.2088,106.8456'
+  );
+  assert.equal(urlResult.coordinates, '-6.2088, 106.8456');
+  assert.equal(
+    urlResult.address,
+    'Gudang Utama\nhttps://maps.google.com/?q=-6.2088,106.8456'
+  );
+
+  const kmlResult = parseShareloctText(
+    '<kml><Placemark><name>Toko Jaya</name><coordinates>106.8456,-6.2088,0</coordinates></Placemark></kml>'
+  );
+  assert.equal(kmlResult.coordinates, '-6.2088, 106.8456');
+  assert.ok(kmlResult.address.includes('Toko Jaya'));
+});
+
+test('formatDeliveryTemplate outputs exact BELUM LUNAS and SUDAH LUNAS templates', () => {
+  const belumLunas = formatDeliveryTemplate({
+    nama: 'Budi Santoso',
+    nomer: '081234567890',
+    alamat: 'Jl. Sudirman No. 45, Jakarta Selatan',
+    catatanKhusus: 'Hubungi sebelum bongkar',
+    nominal: 1500000,
+    isLunas: false,
+  });
+
+  assert.ok(belumLunas.includes('Untuk kiriman atas nama\nBudi Santoso'));
+  assert.ok(belumLunas.includes('CATATAN KHUSUS : Hubungi sebelum bongkar'));
+  assert.ok(belumLunas.includes('Alamat :\nJl. Sudirman No. 45, Jakarta Selatan'));
+  assert.ok(belumLunas.includes('No Penerima :\nBudi Santoso\n081234567890'));
+  assert.ok(belumLunas.includes('BELUM LUNAS. Tagihan yang harus dibayar Rp 1.500.000'));
+  assert.ok(belumLunas.includes('Jangan dibongkar sampai ada konfirmasi pembayaran dari sales/kantor.'));
+  assert.ok(belumLunas.endsWith('Terima Kasih'));
+
+  const sudahLunas = formatDeliveryTemplate({
+    nama: 'Budi Santoso',
+    nomer: '081234567890',
+    alamat: 'Jl. Sudirman No. 45, Jakarta Selatan',
+    catatanKhusus: '',
+    nominal: 1500000,
+    isLunas: true,
+  });
+
+  assert.ok(
+    sudahLunas.includes(
+      'SUDAH LUNAS, Nota Bisa langsung bongkar dan ditinggal. Fotokan barang terkirim sebagai bukti.'
+    )
+  );
+  assert.equal(sudahLunas.includes('BELUM LUNAS'), false);
+  assert.equal(sudahLunas.includes('Jangan dibongkar'), false);
+
+  const denganDp = formatDeliveryTemplate({
+    nama: 'CV Maju',
+    nomer: '081234567890',
+    alamat: 'Jl. Kenanga No. 1',
+    catatanKhusus: '',
+    nominal: 2000000,
+    dp: 500000,
+    isLunas: false,
+  });
+  assert.ok(
+    denganDp.includes('BELUM LUNAS. DP Rp 500.000, Tagihan yang harus dibayar Rp 1.500.000')
+  );
+
+  assert.equal(calculateRemainingTagihan(2000000, 500000), 1500000);
+  assert.equal(calculateRemainingTagihan(1000000, 1200000), 0);
+  assert.equal(calculateRemainingTagihan(1000000, 0), 1000000);
+});
+
+test('buildWhatsAppUrl encodes text and optional recipient phone', () => {
+  const urlWithPhone = buildWhatsAppUrl('Halo', '081234567890');
+  assert.equal(urlWithPhone, 'https://wa.me/6281234567890?text=Halo');
+
+  const urlGeneric = buildWhatsAppUrl('Halo');
+  assert.equal(urlGeneric, 'https://wa.me/?text=Halo');
+});
+
+test('extractImageFileFromClipboard extracts image files and ignores plain text', () => {
+  const mockPng = new File(['abc'], 'screenshot.png', { type: 'image/png' });
+  const fromItems = extractImageFileFromClipboard({
+    items: [
+      { kind: 'string', type: 'text/plain', getAsFile: () => null },
+      { kind: 'file', type: 'image/png', getAsFile: () => mockPng },
+    ],
+  });
+  assert.equal(fromItems, mockPng);
+
+  const fromFiles = extractImageFileFromClipboard({
+    files: [mockPng],
+  });
+  assert.equal(fromFiles, mockPng);
+
+  const textOnly = extractImageFileFromClipboard({
+    items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }],
+    files: [],
+  });
+  assert.equal(textOnly, null);
+});
