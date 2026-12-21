@@ -13,7 +13,7 @@ export function TopBar({ copied, onCopy }: TopBarProps) {
           href="#top"
           className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700"
         >
-          KirimNota
+          BPW UPGRADE
         </a>
 
         <nav
