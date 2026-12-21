@@ -15,6 +15,45 @@ import {
   calculateRemainingTagihan,
   formatDeliveryTemplate,
 } from './templateFormatter';
+import {
+  parseContactOcrText,
+  parseNotaOcrText,
+  parseShareloctOcrText,
+} from './ocrParser';
+
+test('parseNotaOcrText extracts total nominal, DP, phone, and lunas status', () => {
+  const notaText = [
+    'NOTA PENJUALAN',
+    'Kepada: Toko Sumber Jaya',
+    'HP: 0812-3456-7890',
+    'Subtotal Rp 2.000.000',
+    'DP / Uang Muka Rp 500.000',
+    'Total Tagihan Rp 2.000.000',
+  ].join('\n');
+
+  const parsed = parseNotaOcrText(notaText);
+  assert.equal(parsed.nominal, 2000000);
+  assert.equal(parsed.dp, 500000);
+  assert.equal(parsed.isLunas, false);
+  assert.equal(parsed.nama, 'Toko Sumber Jaya');
+  assert.equal(parsed.nomer, '081234567890');
+
+  const lunasNota = parseNotaOcrText('Total Bayar Rp 750.000\nSTATUS: LUNAS');
+  assert.equal(lunasNota.nominal, 750000);
+  assert.equal(lunasNota.isLunas, true);
+});
+
+test('parseShareloctOcrText and parseContactOcrText extract address and phone', () => {
+  const shareloct = parseShareloctOcrText(
+    'Lokasi Terkini\nJl. Gajah Mada No. 18, Kec. Kaliwates, Jember\n-8.1723, 113.6995'
+  );
+  assert.ok(shareloct.alamat.includes('Jl. Gajah Mada No. 18'));
+  assert.equal(shareloct.coordinates, '-8.1723, 113.6995');
+
+  const contact = parseContactOcrText('Pak Anton Besi\n+62 813-5566-7788');
+  assert.equal(contact.nomer, '081355667788');
+  assert.equal(contact.nama, 'Pak Anton Besi');
+});
 
 test('parseNominalInput parses Indonesian formatted currency and numbers', () => {
   assert.equal(parseNominalInput('1500000'), 1500000);

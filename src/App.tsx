@@ -24,6 +24,7 @@ import {
   formatDeliveryTemplate,
   type DeliveryFormData,
 } from './utils/templateFormatter';
+import { extractImageInBrowser } from './utils/browserOcr';
 
 const INITIAL_FORM: DeliveryFormData = {
   nama: '',
@@ -80,6 +81,40 @@ async function copyTextSafe(text: string): Promise<boolean> {
     return ok;
   } catch {
     return false;
+  }
+}
+
+async function extractImageSmart(
+  mode: 'nota' | 'shareloct' | 'contact',
+  imageBase64: string,
+  mimeType: string
+) {
+  try {
+    const response = await fetch('/api/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, imageBase64, mimeType }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    if (
+      response.status === 404 ||
+      response.status === 405 ||
+      !contentType.includes('application/json')
+    ) {
+      return await extractImageInBrowser(mode, imageBase64);
+    }
+
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+      throw new Error(result.error || 'Gagal membaca gambar.');
+    }
+    return result.data;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return await extractImageInBrowser(mode, imageBase64);
+    }
+    throw error;
   }
 }
 
@@ -187,22 +222,7 @@ export default function App() {
         error: null,
       });
 
-      const response = await fetch('/api/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'nota',
-          imageBase64: dataUrl,
-          mimeType: file.type,
-        }),
-      });
-      const result = await response.json();
-
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error || 'Gagal membaca gambar nota.');
-      }
-
-      const data = result.data as {
+      const data = (await extractImageSmart('nota', dataUrl, file.type)) as {
         nominal?: number;
         dp?: number;
         isLunas?: boolean;
@@ -303,22 +323,7 @@ export default function App() {
         error: null,
       });
 
-      const response = await fetch('/api/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'shareloct',
-          imageBase64: dataUrl,
-          mimeType: file.type,
-        }),
-      });
-      const result = await response.json();
-
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error || 'Gagal membaca screenshot shareloct.');
-      }
-
-      const data = result.data as {
+      const data = (await extractImageSmart('shareloct', dataUrl, file.type)) as {
         alamat?: string;
         coordinates?: string;
         nama?: string;
@@ -435,22 +440,7 @@ export default function App() {
         error: null,
       });
 
-      const response = await fetch('/api/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'contact',
-          imageBase64: dataUrl,
-          mimeType: file.type,
-        }),
-      });
-      const result = await response.json();
-
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error || 'Gagal membaca nomor dari gambar.');
-      }
-
-      const data = result.data as {
+      const data = (await extractImageSmart('contact', dataUrl, file.type)) as {
         nomer?: string;
         nama?: string;
         summary?: string;
