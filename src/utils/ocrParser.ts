@@ -1,4 +1,5 @@
 import {
+  cleanCandidateName,
   extractPhoneFromText,
   formatRupiah,
   normalizePhoneNumber,
@@ -13,6 +14,22 @@ function extractAmountsFromLine(line: string): number[] {
   return matches
     .map((m) => parseNominalInput(m))
     .filter((n) => n >= 100 && n < 1_000_000_000_000);
+}
+
+const NOTA_HEADER_NOISE_REGEX =
+  /^(?:nota|faktur|invoice|struk|kwitansi|penjualan|pembelian|tanggal|tgl|kasir|admin|sales|total|subtotal|grand\s*total|dp|uang\s*muka|lunas|belum\s*lunas|terima\s*kasih|rp\.?.*|bpw(?:\s+upgrade)?)$/i;
+
+function sanitizeNotaRecipientName(raw: string): string {
+  const withoutTrailingFields = raw
+    .replace(/\b(?:telp|tlp|hp|wa|no\.?\s*hp|alamat|tanggal|tgl|nota|faktur|kasir)\b\s*[:\-]?.*/i, '')
+    .trim();
+  const cleaned = cleanCandidateName(withoutTrailingFields).replace(/^\.+|\.+$/g, '').trim();
+  if (!cleaned || cleaned.length < 2) return '';
+  if (NOTA_HEADER_NOISE_REGEX.test(cleaned)) return '';
+  if (/^[\d\s.,/:-]+$/.test(cleaned)) return '';
+  if (/^(?:jl\.?|jalan|gg\.?|gang|komplek|perum)\b/i.test(cleaned)) return '';
+  const letterCount = (cleaned.match(/[a-zA-Z]/g) || []).length;
+  return letterCount >= 2 ? cleaned : '';
 }
 
 export function parseNotaOcrText(rawText: string): {
@@ -61,15 +78,28 @@ export function parseNotaOcrText(rawText: string): {
 
   const nominal = totalCandidate > 0 ? totalCandidate : maxCandidate;
 
-  // Check for phone and recipient name lines
+  // Check for phone and recipient name lines (supports inline labels and next-line values)
   const phoneInfo = extractPhoneFromText(rawText);
   let nama = '';
-  for (const line of lines) {
-    const nameMatch = line.match(/^(?:kepada|penerima|nama|customer|pelanggan|yth\.?)\s*[:\-]\s*(.+)$/i);
-    if (nameMatch?.[1]) {
-      nama = nameMatch[1].trim();
-      break;
+  const labelPattern =
+    /\b(?:kepada\s+yth\.?|kepada|tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|yth\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const nameMatch = lines[i].match(labelPattern);
+    if (nameMatch) {
+      let candidate = sanitizeNotaRecipientName(nameMatch[1] || '');
+      if (!candidate && i + 1 < lines.length) {
+        candidate = sanitizeNotaRecipientName(lines[i + 1]);
+      }
+      if (candidate) {
+        nama = candidate;
+        break;
+      }
     }
+  }
+
+  if (!nama && phoneInfo.name) {
+    nama = sanitizeNotaRecipientName(phoneInfo.name);
   }
 
   let summary = 'Nota berhasil dibaca di browser.';
@@ -140,8 +170,13 @@ export function parseContactOcrText(rawText: string): {
   return {
     nomer: info.phone,
     nama: info.name,
-    summary: info.phone
-      ? `Nomor penerima terbaca: ${info.phone}`
-      : 'Tidak menemukan nomor HP yang jelas pada gambar.',
+    summary:
+      info.name && info.phone
+        ? `Terisi: ${info.name} · ${info.phone}`
+        : info.phone
+          ? `Nomor penerima terisi: ${info.phone}`
+          : info.name
+            ? `Nama penerima terbaca: ${info.name}`
+            : 'Tidak menemukan nomor HP yang jelas pada gambar.',
   };
 }

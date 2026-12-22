@@ -35,7 +35,7 @@ function getSchemaAndPrompt(mode: 'nota' | 'shareloct' | 'contact') {
       systemInstruction:
         'Anda adalah asisten ekstraksi data nota/faktur pengiriman barang Indonesia. Baca gambar nota dengan teliti dan kembalikan JSON terstruktur saja.',
       prompt:
-        'Ekstrak data dari gambar nota/struk ini: 1) nominal: total nilai nota/faktur sebelum dikurangi DP dalam angka bulat Rupiah (bila tidak tertulis total awal dan hanya ada sisa tagihan, isi nominal tersebut; jika tidak terbaca isi 0). 2) dp: nominal DP / uang muka yang sudah dibayar jika tertulis di nota dalam angka bulat Rupiah (isi 0 jika tidak ada DP). 3) isLunas: true HANYA jika di nota tertulis jelas stempel/status LUNAS atau PAID dengan sisa tagihan 0, selain itu false. 4) nama: nama penerima/pelanggan jika tercantum (kosongkan jika tidak ada). 5) nomer: nomor HP penerima jika tercantum (kosongkan jika tidak ada). 6) alamat: alamat tujuan jika tercantum (kosongkan jika tidak ada). 7) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
+        'Ekstrak data dari gambar nota/struk ini: 1) nominal: total nilai nota/faktur sebelum dikurangi DP dalam angka bulat Rupiah (bila tidak tertulis total awal dan hanya ada sisa tagihan, isi nominal tersebut; jika tidak terbaca isi 0). 2) dp: nominal DP / uang muka yang sudah dibayar jika tertulis di nota dalam angka bulat Rupiah (isi 0 jika tidak ada DP). 3) isLunas: true HANYA jika di nota tertulis jelas stempel/status LUNAS atau PAID dengan sisa tagihan 0, selain itu false. 4) nama: KHUSUS nama penerima/pelanggan/pembeli pada bagian Kepada Yth / Penerima / Customer (JANGAN mengambil nama toko pengirim/kop nota atau judul nota; kosongkan jika tidak tercantum). 5) nomer: nomor HP penerima jika tercantum (kosongkan jika tidak ada). 6) alamat: alamat tujuan jika tercantum (kosongkan jika tidak ada). 7) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
       schema: {
         type: 'object',
         properties: {
@@ -57,7 +57,7 @@ function getSchemaAndPrompt(mode: 'nota' | 'shareloct' | 'contact') {
       systemInstruction:
         'Anda adalah asisten ekstraksi alamat dari tangkapan layar share location (WhatsApp, Google Maps, Grab/Gojek) atau teks lokasi. Kembalikan JSON terstruktur saja.',
       prompt:
-        'Ekstrak informasi lokasi dari gambar atau teks shareloct ini untuk kurir pengiriman. 1) alamat: alamat lengkap termasuk nama toko/gedung, jalan, kelurahan/kecamatan, kota, dan koordinat atau link maps bila terlihat. 2) coordinates: koordinat lintang,bujur bila terlihat (kosongkan jika tidak ada). 3) nama: nama tempat/penerima jika jelas terlihat sebagai nama tujuan (kosongkan jika hanya nama jalan). 4) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
+        'Ekstrak informasi lokasi dari gambar atau teks shareloct ini untuk kurir pengiriman. 1) alamat: alamat lengkap termasuk nama toko/gedung, jalan, kelurahan/kecamatan, kota, dan koordinat atau link maps bila terlihat. 2) coordinates: koordinat lintang,bujur bila terlihat (kosongkan jika tidak ada). 3) nama: nama tempat/toko tujuan jika jelas terlihat sebagai nama tujuan (kosongkan jika hanya nama jalan atau teks UI). 4) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
       schema: {
         type: 'object',
         properties: {
@@ -75,7 +75,7 @@ function getSchemaAndPrompt(mode: 'nota' | 'shareloct' | 'contact') {
     systemInstruction:
       'Anda adalah asisten ekstraksi nomor telepon dan nama kontak dari gambar tangkapan layar WhatsApp, kartu nama, atau teks kontak. Kembalikan JSON terstruktur saja.',
     prompt:
-      'Ekstrak nomor HP dan nama penerima dari gambar atau teks kontak ini. 1) nomer: nomor HP utama yang terlihat dalam format lokal Indonesia (contoh 081234567890). 2) nama: nama kontak/penerima jika terlihat (kosongkan jika tidak ada). 3) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
+      'Ekstrak nomor HP dan nama kontak/penerima dari gambar atau teks kontak ini. 1) nomer: nomor HP utama yang terlihat dalam format lokal Indonesia (contoh 081234567890). 2) nama: nama asli orang/toko/kontak tersebut (ABAIKAN jam layar HP seperti 09:41, tulisan UI seperti Info kontak, Ponsel, Akun Bisnis, Tersimpan, Terakhir dilihat; kosongkan jika memang tidak ada nama). 3) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
     schema: {
       type: 'object',
       properties: {

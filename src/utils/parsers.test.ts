@@ -38,6 +38,18 @@ test('parseNotaOcrText extracts total nominal, DP, phone, and lunas status', () 
   assert.equal(parsed.nama, 'Toko Sumber Jaya');
   assert.equal(parsed.nomer, '081234567890');
 
+  const multiLineNota = parseNotaOcrText(
+    'BPW UPGRADE\nNo Nota: INV-2026\nKepada Yth :\nCV Berkah Abadi\nTotal Rp 1.250.000'
+  );
+  assert.equal(multiLineNota.nama, 'CV Berkah Abadi');
+  assert.equal(multiLineNota.nominal, 1250000);
+
+  const inlineNota = parseNotaOcrText(
+    'Tgl: 22-12-2026   Kepada: Ibu Ratna   Telp: 081299988877\nTotal Rp 450.000'
+  );
+  assert.equal(inlineNota.nama, 'Ibu Ratna');
+  assert.equal(inlineNota.nomer, '081299988877');
+
   const lunasNota = parseNotaOcrText('Total Bayar Rp 750.000\nSTATUS: LUNAS');
   assert.equal(lunasNota.nominal, 750000);
   assert.equal(lunasNota.isLunas, true);
@@ -75,10 +87,33 @@ test('normalizePhoneNumber and toWhatsAppPhone standardize Indonesian numbers', 
   assert.equal(toWhatsAppPhone('0812-3456-7890'), '6281234567890');
 });
 
-test('extractPhoneFromText extracts phone and accompanying name', () => {
+test('extractPhoneFromText extracts phone and accompanying name while ignoring UI noise', () => {
   const result = extractPhoneFromText('Pak Budi\n+62 812-9988-7766');
   assert.equal(result.phone, '081299887766');
   assert.equal(result.name, 'Pak Budi');
+
+  const whatsappScreenshot = extractPhoneFromText(
+    [
+      '09:41',
+      '4G',
+      '88%',
+      'Info kontak',
+      '~ Toko Maju Jaya',
+      '+62 812-3344-5566',
+      'Ponsel',
+      'Akun Bisnis',
+    ].join('\n')
+  );
+  assert.equal(whatsappScreenshot.phone, '081233445566');
+  assert.equal(whatsappScreenshot.name, 'Toko Maju Jaya');
+
+  const labeledContact = extractPhoneFromText('No HP: 081200001111\nNama: Ibu Sari');
+  assert.equal(labeledContact.phone, '081200001111');
+  assert.equal(labeledContact.name, 'Ibu Sari');
+
+  const flattenedContact = extractPhoneFromText('09:41 Info kontak ~ Toko Maju Jaya +62 812-3344-5566');
+  assert.equal(flattenedContact.phone, '081233445566');
+  assert.equal(flattenedContact.name, 'Toko Maju Jaya');
 });
 
 test('parseVCard extracts contact name, phone, and address', () => {

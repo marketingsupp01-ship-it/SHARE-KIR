@@ -50,28 +50,105 @@ export function toWhatsAppPhone(raw: string): string {
   return normalized;
 }
 
+const NOISE_LINE_REGEX =
+  /^(?:no\.?\s*hp|nomor\s*hp|no\.?\s*telp|nomor\s*telp|no\.?\s*wa|nomor\s*wa|no\.?|hp|telp|telepon|wa|whatsapp|penerima|kontak|info\s*kontak|info\s*grup|ponsel|seluler|rumah|kantor|lainnya|akun\s*bisnis|business\s*account|online|offline|mengetik|terakhir\s*dilihat.*|pesan|panggilan|video|cari|simpan|edit|bagikan|tersimpan|enkripsi|chat|status|baru|nama|kepada|yth\.?|4g|5g|lte|volte|wifi)$/i;
+
+function isLikelyUiOrNoiseLine(line: string): boolean {
+  const cleaned = line.trim();
+  if (!cleaned || cleaned.length < 2) return true;
+  if (NOISE_LINE_REGEX.test(cleaned)) return true;
+  // Clock times like 09:41, 12.30, 14:05 WIB
+  if (/^\d{1,2}[:.]\d{2}(?:\s*(?:wib|wita|wit|am|pm))?$/i.test(cleaned)) return true;
+  // Battery % / signal strength / pure numbers
+  if (/^\d{1,3}\s*%$/.test(cleaned)) return true;
+  if (/^[\d\s.+()-]+$/.test(cleaned)) return true;
+  // Dates like 22/12/2026 or 22 Des 2026
+  if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(cleaned)) return true;
+  // Must contain at least two letters to be a valid name
+  const letterCount = (cleaned.match(/[a-zA-Z]/g) || []).length;
+  if (letterCount < 2) return true;
+  return false;
+}
+
+export function cleanCandidateName(raw: string): string {
+  return raw
+    .replace(/^(?:\d{1,2}[:.]\d{2}(?:\s*(?:wib|wita|wit|am|pm))?\s+)+/i, '')
+    .replace(/^(?:info\s+kontak|info\s+grup|akun\s+bisnis|business\s+account)\s+/i, '')
+    .replace(/^[~•*>\-:|]+\s*/, '')
+    .replace(/\s*[|\-:]+\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function extractPhoneFromText(raw: string): { phone: string; name: string } {
   const text = raw.trim();
   if (!text) return { phone: '', name: '' };
 
-  // Match Indonesian mobile/landline patterns first, then general phone sequences
-  const phoneRegex = /(?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14}|\+?[0-9][0-9\s.-]{7,15}/;
-  const match = text.match(phoneRegex);
+  // Prioritize Indonesian mobile numbers (+628 / 628 / 08) before general fallback phone sequences
+  const idMobileRegex = /(?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14}/;
+  const fallbackPhoneRegex = /(?:\+|0)[1-9][0-9\s.-]{7,15}/;
+
+  const mobileMatch = text.match(idMobileRegex);
+  const match = mobileMatch ?? text.match(fallbackPhoneRegex);
   const phone = match ? normalizePhoneNumber(match[0]) : '';
 
-  let name = '';
-  if (match) {
-    const remaining = text
-      .replace(match[0], ' ')
-      .split(/\r?\n/)
-      .map((line) => line.replace(/[:\-|]+/g, ' ').trim())
-      .filter((line) => line.length >= 2 && !/^(no\.?|hp|telp|wa|whatsapp|penerima|kontak)$/i.test(line));
-    if (remaining.length > 0) {
-      name = remaining[0];
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+  // 1. Check for explicit name label first (same line or next line)
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const labeled = line.match(
+      /^(?:nama(?:\s+(?:penerima|pelanggan|toko|kontak))?|kepada(?:\s+yth\.?)?|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|kontak|toko)\s*[:\-]\s*(.*)$/i
+    );
+    if (labeled) {
+      let candidate = labeled[1]?.trim() || '';
+      if (!candidate && i + 1 < lines.length) {
+        candidate = lines[i + 1];
+      }
+      if (match) {
+        candidate = candidate.replace(match[0], '').trim();
+      }
+      const cleaned = cleanCandidateName(candidate);
+      if (cleaned && !isLikelyUiOrNoiseLine(cleaned)) {
+        return { phone, name: cleaned };
+      }
     }
   }
 
-  return { phone, name };
+  // 2. Look near the matched phone number (lines immediately above the phone line are most reliable)
+  if (match) {
+    const phoneLineIndex = lines.findIndex((line) => line.includes(match[0]));
+    if (phoneLineIndex >= 0) {
+      // Check same line excluding the phone number first
+      const sameLineRest = cleanCandidateName(lines[phoneLineIndex].replace(match[0], ' '));
+      if (sameLineRest && !isLikelyUiOrNoiseLine(sameLineRest)) {
+        return { phone, name: sameLineRest };
+      }
+
+      // Check up to 3 lines immediately above the phone line (closest first)
+      for (let offset = 1; offset <= 3; offset += 1) {
+        const idx = phoneLineIndex - offset;
+        if (idx < 0) break;
+        const candidate = cleanCandidateName(lines[idx]);
+        if (!isLikelyUiOrNoiseLine(candidate)) {
+          return { phone, name: candidate };
+        }
+      }
+    }
+
+    // 3. Fallback scan across remaining lines
+    const remaining = text
+      .replace(match[0], ' ')
+      .split(/\r?\n/)
+      .map((line) => cleanCandidateName(line))
+      .filter((line) => !isLikelyUiOrNoiseLine(line));
+
+    if (remaining.length > 0) {
+      return { phone, name: remaining[0] };
+    }
+  }
+
+  return { phone, name: '' };
 }
 
 export function parseVCard(vcfText: string): { name: string; phone: string; address: string } {

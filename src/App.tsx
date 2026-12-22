@@ -120,6 +120,7 @@ async function extractImageSmart(
 
 export default function App() {
   const [form, setForm] = useState<DeliveryFormData>(INITIAL_FORM);
+  const [isNamaManual, setIsNamaManual] = useState(false);
   const [isManualEdit, setIsManualEdit] = useState(false);
   const [manualText, setManualText] = useState('');
 
@@ -164,11 +165,13 @@ export default function App() {
       dp: 350000,
       isLunas: false,
     });
+    setIsNamaManual(false);
     setIsManualEdit(false);
   };
 
   const handleReset = () => {
     setForm(INITIAL_FORM);
+    setIsNamaManual(false);
     setIsManualEdit(false);
     setManualText('');
     setNotaUpload(INITIAL_UPLOAD_STATE);
@@ -198,6 +201,7 @@ export default function App() {
       dp: record.dp || 0,
       isLunas: record.isLunas,
     });
+    setIsNamaManual(Boolean(record.nama.trim()));
     setIsManualEdit(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -241,7 +245,10 @@ export default function App() {
         nominal: parsedNominal > 0 ? parsedNominal : prev.nominal,
         dp: parsedDp > 0 ? parsedDp : prev.dp,
         isLunas: Boolean(data.isLunas),
-        nama: prev.nama.trim() ? prev.nama : (data.nama?.trim() || prev.nama),
+        nama:
+          data.nama?.trim() && (!prev.nama.trim() || !isNamaManual)
+            ? data.nama.trim()
+            : prev.nama,
         nomer: prev.nomer.trim()
           ? prev.nomer
           : data.nomer?.trim()
@@ -400,7 +407,10 @@ export default function App() {
         setForm((prev) => ({
           ...prev,
           nomer: parsedPhone || prev.nomer,
-          nama: prev.nama.trim() ? prev.nama : (parsedName || prev.nama),
+          nama:
+            parsedName.trim() && (!prev.nama.trim() || !isNamaManual)
+              ? parsedName.trim()
+              : prev.nama,
           alamat: parsedAddress && !prev.alamat.trim() ? parsedAddress : prev.alamat,
         }));
 
@@ -451,7 +461,10 @@ export default function App() {
       setForm((prev) => ({
         ...prev,
         nomer: normalizedPhone || prev.nomer,
-        nama: prev.nama.trim() ? prev.nama : (data.nama?.trim() || prev.nama),
+        nama:
+          data.nama?.trim() && (!prev.nama.trim() || !isNamaManual)
+            ? data.nama.trim()
+            : prev.nama,
       }));
 
       setContactUpload({
@@ -460,9 +473,11 @@ export default function App() {
         fileName: file.name,
         summary:
           data.summary ||
-          (normalizedPhone
-            ? `Nomor penerima terisi: ${normalizedPhone}`
-            : 'Kontak berhasil dipindai.'),
+          (data.nama?.trim() && normalizedPhone
+            ? `Terisi: ${data.nama.trim()} · ${normalizedPhone}`
+            : normalizedPhone
+              ? `Nomor penerima terisi: ${normalizedPhone}`
+              : 'Kontak berhasil dipindai.'),
         error: null,
       });
     } catch (error) {
@@ -487,7 +502,10 @@ export default function App() {
     setForm((prev) => ({
       ...prev,
       nomer: parsed.phone,
-      nama: prev.nama.trim() ? prev.nama : (parsed.name || prev.nama),
+      nama:
+        parsed.name.trim() && (!prev.nama.trim() || !isNamaManual)
+          ? parsed.name.trim()
+          : prev.nama,
     }));
 
     setContactUpload({
@@ -641,7 +659,13 @@ export default function App() {
             <DeliveryForm
               form={form}
               onChange={(updater) => {
-                setForm(updater);
+                setForm((prev) => {
+                  const next = updater(prev);
+                  if (next.nama !== prev.nama) {
+                    setIsNamaManual(Boolean(next.nama.trim()));
+                  }
+                  return next;
+                });
                 setIsManualEdit(false);
               }}
               onFillSample={handleFillSample}
