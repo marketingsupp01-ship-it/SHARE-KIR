@@ -50,6 +50,58 @@ test('parseNotaOcrText extracts total nominal, DP, phone, and lunas status', () 
   assert.equal(inlineNota.nama, 'Ibu Ratna');
   assert.equal(inlineNota.nomer, '081299988877');
 
+  const proformaInvoice = parseNotaOcrText(
+    [
+      'PROFORMA INVOICE',
+      'Jember, 22 Desember 2026',
+      'Kepada Yth.',
+      'SADI WIDIANTO',
+      'KEC. RANDUAGUNG LMJ',
+      'No NAMA BARANG Satuan Qty Harga JUMLAH',
+      '1 BESI BETON ULIR 10MM X 12M SNI BTG 50 77.000 Rp 3.850.000',
+      '2 BESI BETON POLOS 8MM X 12M SNI BTG 50 48.700 Rp 2.435.000',
+      '3 BESI BETON POLOS 6MM X 12M SNI BTG 50 28.600 Rp 1.430.000',
+      'HARGA NORMAL Rp 7.785.000',
+      'DISKON Rp 70.000',
+      'TOTAL Rp 7.715.000',
+      'PERHATIAN :',
+      'Hormat Kami,',
+    ].join('\n')
+  );
+  assert.equal(proformaInvoice.nominal, 7715000);
+  assert.equal(proformaInvoice.nama, 'SADI WIDIANTO');
+  assert.equal(proformaInvoice.alamat, 'KEC. RANDUAGUNG LMJ');
+  assert.equal(proformaInvoice.nomer, '');
+  assert.equal(proformaInvoice.isLunas, false);
+
+  const noisyPostDiskon = parseNotaOcrText(
+    [
+      'PROFORMA INVOICE Jember, 22 Desember 2026',
+      'Kepada Yang Terhormat',
+      'SADI WIDIANTO',
+      'KEC. RANDUAGUNG LMJ',
+      'HARGA NORMAL Rp 7.785.000',
+      'DISKON Rp 70.000',
+      'T0TAL Rp 7.715.000',
+    ].join('\n')
+  );
+  assert.equal(noisyPostDiskon.nominal, 7715000);
+  assert.equal(noisyPostDiskon.nama, 'SADI WIDIANTO');
+  assert.equal(noisyPostDiskon.alamat, 'KEC. RANDUAGUNG LMJ');
+
+  const missingTotalLabel = parseNotaOcrText(
+    [
+      'Kepada Yth.',
+      'BAPAK HENDRA',
+      'KEC. SUMBERSARI',
+      'HARGA NORMAL Rp 5.000.000',
+      'DISKON Rp 250.000',
+    ].join('\n')
+  );
+  assert.equal(missingTotalLabel.nominal, 4750000);
+  assert.equal(missingTotalLabel.nama, 'BAPAK HENDRA');
+  assert.equal(missingTotalLabel.alamat, 'KEC. SUMBERSARI');
+
   const lunasNota = parseNotaOcrText('Total Bayar Rp 750.000\nSTATUS: LUNAS');
   assert.equal(lunasNota.nominal, 750000);
   assert.equal(lunasNota.isLunas, true);

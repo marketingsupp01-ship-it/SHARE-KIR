@@ -35,16 +35,16 @@ function getSchemaAndPrompt(mode: 'nota' | 'shareloct' | 'contact') {
       systemInstruction:
         'Anda adalah asisten ekstraksi data nota/faktur pengiriman barang Indonesia. Baca gambar nota dengan teliti dan kembalikan JSON terstruktur saja.',
       prompt:
-        'Ekstrak data dari gambar nota/struk ini: 1) nominal: total nilai nota/faktur sebelum dikurangi DP dalam angka bulat Rupiah (bila tidak tertulis total awal dan hanya ada sisa tagihan, isi nominal tersebut; jika tidak terbaca isi 0). 2) dp: nominal DP / uang muka yang sudah dibayar jika tertulis di nota dalam angka bulat Rupiah (isi 0 jika tidak ada DP). 3) isLunas: true HANYA jika di nota tertulis jelas stempel/status LUNAS atau PAID dengan sisa tagihan 0, selain itu false. 4) nama: KHUSUS nama penerima/pelanggan/pembeli pada bagian Kepada Yth / Penerima / Customer (JANGAN mengambil nama toko pengirim/kop nota atau judul nota; kosongkan jika tidak tercantum). 5) nomer: nomor HP penerima jika tercantum (kosongkan jika tidak ada). 6) alamat: alamat tujuan jika tercantum (kosongkan jika tidak ada). 7) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
+        'Ekstrak data dari gambar nota/proforma invoice/struk ini: 1) nominal: ambil angka TOTAL akhir SETELAH dikurangi DISKON/potongan (contoh jika tertulis HARGA NORMAL Rp 7.785.000, DISKON Rp 70.000, TOTAL Rp 7.715.000 maka isi 7715000, BUKAN harga normal/subtotal), tetap sebelum dikurangi DP bila ada baris DP terpisah; jika tidak terbaca isi 0. 2) dp: nominal DP / uang muka yang sudah dibayar jika tertulis di nota dalam angka bulat Rupiah (isi 0 jika tidak ada DP). 3) isLunas: true HANYA jika di nota tertulis jelas stempel/status LUNAS atau PAID dengan sisa tagihan 0, selain itu false. 4) nama: nama penerima tepat di bawah/setelah tulisan "Kepada Yth." atau "Kepada Yang Terhormat" atau "Kepada" (contoh: SADI WIDIANTO). JANGAN mengambil nama pengirim/kop nota atau judul invoice; kosongkan jika tidak tercantum. 5) nomer: nomor HP penerima jika tercantum (kosongkan jika tidak ada). 6) alamat: alamat/lokasi penerima tepat di bawah nama pada blok "Kepada Yth.", termasuk baris yang diawali "KEC." / "Kecamatan" / "JL." / "DESA" / "KAB." / "KOTA" (contoh: KEC. RANDUAGUNG LMJ); kosongkan jika tidak ada. 7) summary: ringkasan singkat 1 baris dalam bahasa Indonesia.',
       schema: {
         type: 'object',
         properties: {
-          nominal: { type: 'integer', description: 'Total nilai nota dalam Rupiah (bilangan bulat)' },
+          nominal: { type: 'integer', description: 'Total akhir nota setelah dikurangi diskon dalam Rupiah (bilangan bulat)' },
           dp: { type: 'integer', description: 'Nominal DP / uang muka jika ada dalam Rupiah (bilangan bulat)' },
           isLunas: { type: 'boolean', description: 'Apakah nota bertanda LUNAS' },
-          nama: { type: 'string', description: 'Nama pelanggan/penerima bila ada' },
+          nama: { type: 'string', description: 'Nama pelanggan/penerima pada blok Kepada Yth. bila ada' },
           nomer: { type: 'string', description: 'Nomor HP penerima bila ada' },
-          alamat: { type: 'string', description: 'Alamat penerima bila ada' },
+          alamat: { type: 'string', description: 'Alamat penerima (termasuk KEC./JL./DESA) dari blok Kepada Yth. bila ada' },
           summary: { type: 'string', description: 'Ringkasan singkat hasil pembacaan nota' },
         },
         required: ['nominal', 'dp', 'isLunas', 'nama', 'nomer', 'alamat', 'summary'],

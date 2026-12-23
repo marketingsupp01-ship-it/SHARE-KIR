@@ -85,12 +85,14 @@ export function extractPhoneFromText(raw: string): { phone: string; name: string
   if (!text) return { phone: '', name: '' };
 
   // Prioritize Indonesian mobile numbers (+628 / 628 / 08) before general fallback phone sequences
-  const idMobileRegex = /(?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14}/;
-  const fallbackPhoneRegex = /(?:\+|0)[1-9][0-9\s.-]{7,15}/;
+  const idMobileRegex = /(?:^|[\s:(])((?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14})/;
+  const fallbackPhoneRegex = /(?:^|[\s:(])((?:\+|0)[1-9][0-9\s.-]{7,15})/;
 
   const mobileMatch = text.match(idMobileRegex);
-  const match = mobileMatch ?? text.match(fallbackPhoneRegex);
-  const phone = match ? normalizePhoneNumber(match[0]) : '';
+  const rawMatch = mobileMatch ?? text.match(fallbackPhoneRegex);
+  const matchedPhoneText = rawMatch?.[1]?.trim() || '';
+  const match = matchedPhoneText ? ([matchedPhoneText] as const) : null;
+  const phone = matchedPhoneText ? normalizePhoneNumber(matchedPhoneText) : '';
 
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 

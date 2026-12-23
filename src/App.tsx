@@ -121,6 +121,7 @@ async function extractImageSmart(
 export default function App() {
   const [form, setForm] = useState<DeliveryFormData>(INITIAL_FORM);
   const [isNamaManual, setIsNamaManual] = useState(false);
+  const [isAlamatManual, setIsAlamatManual] = useState(false);
   const [isManualEdit, setIsManualEdit] = useState(false);
   const [manualText, setManualText] = useState('');
 
@@ -166,12 +167,14 @@ export default function App() {
       isLunas: false,
     });
     setIsNamaManual(false);
+    setIsAlamatManual(false);
     setIsManualEdit(false);
   };
 
   const handleReset = () => {
     setForm(INITIAL_FORM);
     setIsNamaManual(false);
+    setIsAlamatManual(false);
     setIsManualEdit(false);
     setManualText('');
     setNotaUpload(INITIAL_UPLOAD_STATE);
@@ -202,6 +205,7 @@ export default function App() {
       isLunas: record.isLunas,
     });
     setIsNamaManual(Boolean(record.nama.trim()));
+    setIsAlamatManual(Boolean(record.alamat.trim()));
     setIsManualEdit(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -254,7 +258,10 @@ export default function App() {
           : data.nomer?.trim()
             ? normalizePhoneNumber(data.nomer)
             : prev.nomer,
-        alamat: prev.alamat.trim() ? prev.alamat : (data.alamat?.trim() || prev.alamat),
+        alamat:
+          data.alamat?.trim() && (!prev.alamat.trim() || !isAlamatManual)
+            ? data.alamat.trim()
+            : prev.alamat,
       }));
 
       setNotaUpload({
@@ -292,6 +299,7 @@ export default function App() {
           throw new Error('Tidak menemukan alamat atau koordinat di file tersebut.');
         }
         setForm((prev) => ({ ...prev, alamat: parsed.address }));
+        setIsAlamatManual(true);
         setShareloctUpload({
           loading: false,
           previewUrl: null,
@@ -350,6 +358,7 @@ export default function App() {
           alamat: combinedAddress,
           nama: prev.nama.trim() ? prev.nama : (data.nama?.trim() || prev.nama),
         }));
+        setIsAlamatManual(true);
       }
 
       setShareloctUpload({
@@ -372,6 +381,7 @@ export default function App() {
     const parsed = parseShareloctText(rawText);
     if (!parsed.address) return;
     setForm((prev) => ({ ...prev, alamat: parsed.address }));
+    setIsAlamatManual(true);
     setShareloctUpload({
       loading: false,
       previewUrl: null,
@@ -663,6 +673,9 @@ export default function App() {
                   const next = updater(prev);
                   if (next.nama !== prev.nama) {
                     setIsNamaManual(Boolean(next.nama.trim()));
+                  }
+                  if (next.alamat !== prev.alamat) {
+                    setIsAlamatManual(Boolean(next.alamat.trim()));
                   }
                   return next;
                 });

@@ -11925,8 +11925,9 @@ function extractPhoneFromText(raw) {
 		phone: "",
 		name: ""
 	};
-	const match = text.match(/(?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14}/) ?? text.match(/(?:\+|0)[1-9][0-9\s.-]{7,15}/);
-	const phone = match ? normalizePhoneNumber(match[0]) : "";
+	const matchedPhoneText = (text.match(/(?:^|[\s:(])((?:\+62|62|0)[\s.-]?8[0-9\s.-]{6,14})/) ?? text.match(/(?:^|[\s:(])((?:\+|0)[1-9][0-9\s.-]{7,15})/))?.[1]?.trim() || "";
+	const match = matchedPhoneText ? [matchedPhoneText] : null;
+	const phone = matchedPhoneText ? normalizePhoneNumber(matchedPhoneText) : "";
 	const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 	for (let i = 0; i < lines.length; i += 1) {
 		const labeled = lines[i].match(/^(?:nama(?:\s+(?:penerima|pelanggan|toko|kontak))?|kepada(?:\s+yth\.?)?|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|kontak|toko)\s*[:\-]\s*(.*)$/i);
@@ -14223,71 +14224,183 @@ var import_src = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 	};
 })))(), 1);
 function extractAmountsFromLine(line) {
-	const matches = line.match(/(?:rp\.?\s*)?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|(?:rp\.?\s*)?\d{4,}/gi);
+	const matches = line.replace(/(rp\.?\s*)(\d{1,3})\s+(\d{3})(?:\s+(\d{3}))?/gi, (_m, _p, a, b, c) => c ? `Rp ${a}.${b}.${c}` : `Rp ${a}.${b}`).match(/(?:rp\.?\s*)?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|(?:rp\.?\s*)?\d{4,}/gi);
 	if (!matches) return [];
 	return matches.map((m) => parseNominalInput(m)).filter((n) => n >= 100 && n < 1e12);
 }
-var NOTA_HEADER_NOISE_REGEX = /^(?:nota|faktur|invoice|struk|kwitansi|penjualan|pembelian|tanggal|tgl|kasir|admin|sales|total|subtotal|grand\s*total|dp|uang\s*muka|lunas|belum\s*lunas|terima\s*kasih|rp\.?.*|bpw(?:\s+upgrade)?)$/i;
+var NOTA_HEADER_NOISE_REGEX = /^(?:proforma\s*invoice|nota(?:\s+penjualan)?|faktur(?:\s+penjualan)?|invoice|struk|kwitansi|penjualan|pembelian|tanggal|tgl|kasir|admin|sales|total|t0tal|subtotal|sub\s*total|harga\s*normal|diskon|discount|disc\.?|potongan|grand\s*total|dp|uang\s*muka|lunas|belum\s*lunas|terima\s*kasih|hormat\s*kami|perhatian|no\.?\s*nama\s*barang.*|satuan|qty|harga|jumlah|rp\.?.*|bpw(?:\s+upgrade)?)$/i;
+var ADDRESS_LINE_REGEX = /\b(?:kec\.?|kecamatan|jl\.?|jalan|gg\.?|gang|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|kota|dusun|dsn\.?|rt\.?\s*\d|rw\.?\s*\d|perum\.?|komplek|blok|raya|km\.?\s*\d)\b/i;
+var NOTA_TABLE_OR_FOOTER_REGEX = /^(?:\d+\s+besi|no\.?\s+nama\s+barang|nama\s+barang|satuan\b|qty\b|harga\s+normal|diskon\b|discount\b|total\b|t0tal\b|perhatian\b|hormat\s+kami|mohon\s+cek|jika\s+sudah\s+sesuai|barang\s+yang\s+sudah)/i;
+var DATE_LINE_REGEX = /(?:^[a-zA-Z\s]{2,25},\s*\d{1,2}\s+[a-zA-Z]+\s+\d{4}$|^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{1,2}\s+(?:jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|des|dec)[a-z]*\s+\d{4}$)/i;
+function stripTableBorderNoise(line) {
+	return line.replace(/^[|[\](){}_—–\-•*:]+/, "").replace(/[|[\](){}_—–\-]+$/, "").replace(/\s{2,}/g, " ").trim();
+}
 function sanitizeNotaRecipientName(raw) {
-	const cleaned = cleanCandidateName(raw.replace(/\b(?:telp|tlp|hp|wa|no\.?\s*hp|alamat|tanggal|tgl|nota|faktur|kasir)\b\s*[:\-]?.*/i, "").trim()).replace(/^\.+|\.+$/g, "").trim();
+	const cleaned = cleanCandidateName(stripTableBorderNoise(raw.replace(/\b(?:telp|tlp|hp|wa|no\.?\s*hp|alamat|tanggal|tgl|nota|faktur|kasir)\b\s*[:\-]?.*/i, "").trim())).replace(/^\.+|\.+$/g, "").trim();
 	if (!cleaned || cleaned.length < 2) return "";
 	if (NOTA_HEADER_NOISE_REGEX.test(cleaned)) return "";
+	if (NOTA_TABLE_OR_FOOTER_REGEX.test(cleaned)) return "";
+	if (DATE_LINE_REGEX.test(cleaned)) return "";
+	if (ADDRESS_LINE_REGEX.test(cleaned)) return "";
 	if (/^[\d\s.,/:-]+$/.test(cleaned)) return "";
-	if (/^(?:jl\.?|jalan|gg\.?|gang|komplek|perum)\b/i.test(cleaned)) return "";
 	return (cleaned.match(/[a-zA-Z]/g) || []).length >= 2 ? cleaned : "";
+}
+function sanitizeNotaAddress(raw) {
+	const cleaned = stripTableBorderNoise(raw).replace(/^(?:alamat(?:\s+kirim|\s+tujuan|\s+penerima)?)\s*[:\-]\s*/i, "").trim();
+	if (!cleaned || cleaned.length < 3) return "";
+	if (NOTA_TABLE_OR_FOOTER_REGEX.test(cleaned)) return "";
+	if (DATE_LINE_REGEX.test(cleaned)) return "";
+	if (/^(?:hormat\s+kami|perhatian|kepada|yth\.?|yang\s+terhormat|proforma\s+invoice)$/i.test(cleaned)) return "";
+	return (cleaned.match(/[a-zA-Z]/g) || []).length >= 3 ? cleaned : "";
+}
+function extractRecipientAndAddress(lines) {
+	let nama = "";
+	let alamat = "";
+	let recipientBlockIndex = -1;
+	const primaryLabelPattern = /\b(?:kepada\s+(?:yang\s+terhormat|yth\.?|y\.?\s*t\.?\s*h\.?)|yang\s+terhormat|kepada)\b\s*[:\-.,]?\s*(.*)$/i;
+	const secondaryLabelPattern = /\b(?:tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|yth\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
+	const findMatch = (pattern) => {
+		for (let i = 0; i < lines.length; i += 1) {
+			const cleanedLine = stripTableBorderNoise(lines[i]);
+			if (/^nama\s+barang\b/i.test(cleanedLine)) continue;
+			const m = cleanedLine.match(pattern);
+			if (m) return {
+				index: i,
+				trailing: m[1] || ""
+			};
+		}
+		return null;
+	};
+	const matched = findMatch(primaryLabelPattern) || findMatch(secondaryLabelPattern);
+	if (matched) {
+		recipientBlockIndex = matched.index;
+		let namaIndex = -1;
+		const inlineCandidate = sanitizeNotaRecipientName(matched.trailing);
+		if (inlineCandidate) {
+			nama = inlineCandidate;
+			namaIndex = matched.index;
+		} else for (let j = matched.index + 1; j < Math.min(lines.length, matched.index + 4); j += 1) {
+			const line = stripTableBorderNoise(lines[j]);
+			if (!line || DATE_LINE_REGEX.test(line)) continue;
+			if (NOTA_TABLE_OR_FOOTER_REGEX.test(line)) break;
+			if (ADDRESS_LINE_REGEX.test(line)) {
+				const addr = sanitizeNotaAddress(line);
+				if (addr && !alamat) alamat = addr;
+				break;
+			}
+			const nextCandidate = sanitizeNotaRecipientName(line);
+			if (nextCandidate) {
+				nama = nextCandidate;
+				namaIndex = j;
+				break;
+			}
+		}
+		if (namaIndex >= 0 && !alamat) {
+			const addrLines = [];
+			for (let k = namaIndex + 1; k < Math.min(lines.length, namaIndex + 4); k += 1) {
+				const line = stripTableBorderNoise(lines[k]);
+				if (!line || DATE_LINE_REGEX.test(line)) continue;
+				if (NOTA_TABLE_OR_FOOTER_REGEX.test(line)) break;
+				if (ADDRESS_LINE_REGEX.test(line)) {
+					const cleanedAddr = sanitizeNotaAddress(line);
+					if (cleanedAddr) addrLines.push(cleanedAddr);
+				} else if (addrLines.length > 0 && !/\b(?:telp|tlp|hp|wa|08\d{6,})\b/i.test(line)) break;
+			}
+			if (addrLines.length > 0) alamat = addrLines.join(", ");
+		}
+	}
+	if (!alamat) {
+		const startIdx = recipientBlockIndex >= 0 ? recipientBlockIndex : 0;
+		for (let i = startIdx; i < lines.length; i += 1) {
+			const line = stripTableBorderNoise(lines[i]);
+			if (NOTA_TABLE_OR_FOOTER_REGEX.test(line)) {
+				if (i > startIdx + 2) break;
+				continue;
+			}
+			if (/\b(?:kec\.?|kecamatan|jl\.?|jalan|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|dusun|dsn\.?)\b/i.test(line)) {
+				const cleanedAddr = sanitizeNotaAddress(line);
+				if (cleanedAddr) {
+					alamat = cleanedAddr;
+					break;
+				}
+			}
+		}
+	}
+	return {
+		nama,
+		alamat
+	};
 }
 function parseNotaOcrText(rawText) {
 	const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 	const normalizedFull = rawText.toLowerCase();
 	const isLunas = /\b(?:lunas|paid)\b/i.test(normalizedFull) && !/\bbelum\s+lunas\b/i.test(normalizedFull);
 	let dp = 0;
-	let totalCandidate = 0;
+	let hargaNormal = 0;
+	let diskonAmount = 0;
+	let diskonIndex = -1;
+	let totalAfterDiskon = 0;
+	let postDiskonFallback = 0;
+	let explicitTotal = 0;
 	let maxCandidate = 0;
-	for (const line of lines) {
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i];
 		const amounts = extractAmountsFromLine(line);
-		if (amounts.length === 0) continue;
-		const lineMax = Math.max(...amounts);
-		if (lineMax > maxCandidate) maxCandidate = lineMax;
-		if (/\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line)) {
-			dp = amounts[amounts.length - 1];
+		if (amounts.length === 0) {
+			if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) diskonIndex = i;
 			continue;
 		}
-		if (/\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|jumlah\s*bayar|total|tagihan|jumlah|subtotal)\b/i.test(line)) totalCandidate = Math.max(totalCandidate, amounts[amounts.length - 1]);
-	}
-	const nominal = totalCandidate > 0 ? totalCandidate : maxCandidate;
-	const phoneInfo = extractPhoneFromText(rawText);
-	let nama = "";
-	const labelPattern = /\b(?:kepada\s+yth\.?|kepada|tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|yth\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
-	for (let i = 0; i < lines.length; i += 1) {
-		const nameMatch = lines[i].match(labelPattern);
-		if (nameMatch) {
-			let candidate = sanitizeNotaRecipientName(nameMatch[1] || "");
-			if (!candidate && i + 1 < lines.length) candidate = sanitizeNotaRecipientName(lines[i + 1]);
-			if (candidate) {
-				nama = candidate;
-				break;
-			}
+		const lastAmount = amounts[amounts.length - 1];
+		const lineMax = Math.max(...amounts);
+		if (/\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line)) {
+			dp = lastAmount;
+			continue;
 		}
+		if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) {
+			diskonIndex = i;
+			diskonAmount = lastAmount;
+			continue;
+		}
+		if (/\b(?:harga\s*normal|sub\s*total|subtotal|jumlah\s*harga)\b/i.test(line)) {
+			hargaNormal = Math.max(hargaNormal, lastAmount);
+			if (lineMax > maxCandidate) maxCandidate = lineMax;
+			continue;
+		}
+		if (/\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|total\s*akhir|jumlah\s*bayar|total|t[o0]t[a4]l|iotal|tagihan)\b/i.test(line) && !/^\s*no\.?\s+nama\s+barang/i.test(line)) {
+			if (diskonIndex >= 0 && i > diskonIndex) totalAfterDiskon = lastAmount;
+			else explicitTotal = lastAmount;
+		} else if (diskonIndex >= 0 && i > diskonIndex && i <= diskonIndex + 3 && postDiskonFallback === 0 && !/\b(?:perhatian|hormat|surat\s+jalan|ditukar|dikembalikan)\b/i.test(line)) postDiskonFallback = lastAmount;
+		if (lineMax > maxCandidate) maxCandidate = lineMax;
 	}
-	if (!nama && phoneInfo.name) nama = sanitizeNotaRecipientName(phoneInfo.name);
+	let nominal = 0;
+	if (totalAfterDiskon > 0) nominal = totalAfterDiskon;
+	else if (hargaNormal > 0 && diskonAmount > 0 && hargaNormal > diskonAmount) nominal = hargaNormal - diskonAmount;
+	else if (postDiskonFallback > 0 && diskonAmount > 0 && maxCandidate > postDiskonFallback && postDiskonFallback >= diskonAmount) nominal = postDiskonFallback;
+	else if (explicitTotal > 0) nominal = diskonAmount > 0 && hargaNormal > 0 && explicitTotal === hargaNormal && explicitTotal > diskonAmount ? explicitTotal - diskonAmount : explicitTotal;
+	else if (diskonAmount > 0 && maxCandidate > diskonAmount) nominal = maxCandidate - diskonAmount;
+	else nominal = maxCandidate;
+	const phoneInfo = extractPhoneFromText(rawText);
+	const { nama: extractedNama, alamat } = extractRecipientAndAddress(lines);
+	const nama = extractedNama || sanitizeNotaRecipientName(phoneInfo.name);
 	let summary = "Nota berhasil dibaca di browser.";
 	if (nominal > 0 && dp > 0) {
 		const sisa = Math.max(0, nominal - dp);
 		summary = `Nota ${formatRupiah(nominal)} · DP ${formatRupiah(dp)} · Sisa ${formatRupiah(sisa)}`;
 	} else if (nominal > 0) summary = `Tagihan nota terbaca: ${formatRupiah(nominal)}`;
+	if (nama) summary = `${summary} · ${nama}`;
 	return {
 		nominal,
 		dp,
 		isLunas,
 		nama,
 		nomer: phoneInfo.phone ? normalizePhoneNumber(phoneInfo.phone) : "",
-		alamat: "",
+		alamat,
 		summary
 	};
 }
 function parseShareloctOcrText(rawText) {
 	const parsed = parseShareloctText(rawText);
-	const addressLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 4 && !/^\d{1,2}[:.]\d{2}$/.test(l)).filter((line) => /\b(?:jl\.?|jalan|gg\.?|gang|no\.?|rt|rw|kec\.?|kab\.?|kota|desa|kel\.?|perum|komplek|blok|raya|km|indonesia)\b/i.test(line) || /https?:\/\//i.test(line));
+	const addressLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 4 && !/^\d{1,2}[:.]\d{2}$/.test(l)).filter((line) => ADDRESS_LINE_REGEX.test(line) || /https?:\/\//i.test(line));
 	let alamat = "";
 	if (addressLines.length > 0) {
 		alamat = addressLines.join(", ");
@@ -14400,6 +14513,7 @@ async function extractImageSmart(mode, imageBase64, mimeType) {
 function App() {
 	const [form, setForm] = import_react.useState(INITIAL_FORM);
 	const [isNamaManual, setIsNamaManual] = import_react.useState(false);
+	const [isAlamatManual, setIsAlamatManual] = import_react.useState(false);
 	const [isManualEdit, setIsManualEdit] = import_react.useState(false);
 	const [manualText, setManualText] = import_react.useState("");
 	const [notaUpload, setNotaUpload] = import_react.useState(INITIAL_UPLOAD_STATE);
@@ -14435,11 +14549,13 @@ function App() {
 			isLunas: false
 		});
 		setIsNamaManual(false);
+		setIsAlamatManual(false);
 		setIsManualEdit(false);
 	};
 	const handleReset = () => {
 		setForm(INITIAL_FORM);
 		setIsNamaManual(false);
+		setIsAlamatManual(false);
 		setIsManualEdit(false);
 		setManualText("");
 		setNotaUpload(INITIAL_UPLOAD_STATE);
@@ -14468,6 +14584,7 @@ function App() {
 			isLunas: record.isLunas
 		});
 		setIsNamaManual(Boolean(record.nama.trim()));
+		setIsAlamatManual(Boolean(record.alamat.trim()));
 		setIsManualEdit(false);
 		window.scrollTo({
 			top: 0,
@@ -14503,7 +14620,7 @@ function App() {
 				isLunas: Boolean(data.isLunas),
 				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? data.nama.trim() : prev.nama,
 				nomer: prev.nomer.trim() ? prev.nomer : data.nomer?.trim() ? normalizePhoneNumber(data.nomer) : prev.nomer,
-				alamat: prev.alamat.trim() ? prev.alamat : data.alamat?.trim() || prev.alamat
+				alamat: data.alamat?.trim() && (!prev.alamat.trim() || !isAlamatManual) ? data.alamat.trim() : prev.alamat
 			}));
 			setNotaUpload({
 				loading: false,
@@ -14529,6 +14646,7 @@ function App() {
 					...prev,
 					alamat: parsed.address
 				}));
+				setIsAlamatManual(true);
 				setShareloctUpload({
 					loading: false,
 					previewUrl: null,
@@ -14566,11 +14684,14 @@ function App() {
 			const cleanAddress = data.alamat?.trim() || "";
 			const coords = data.coordinates?.trim() || "";
 			const combinedAddress = cleanAddress && coords && !cleanAddress.includes(coords) ? `${cleanAddress}\nhttps://maps.google.com/?q=${coords.replace(/\s+/g, "")}` : cleanAddress || (coords ? `https://maps.google.com/?q=${coords.replace(/\s+/g, "")}` : "");
-			if (combinedAddress) setForm((prev) => ({
-				...prev,
-				alamat: combinedAddress,
-				nama: prev.nama.trim() ? prev.nama : data.nama?.trim() || prev.nama
-			}));
+			if (combinedAddress) {
+				setForm((prev) => ({
+					...prev,
+					alamat: combinedAddress,
+					nama: prev.nama.trim() ? prev.nama : data.nama?.trim() || prev.nama
+				}));
+				setIsAlamatManual(true);
+			}
 			setShareloctUpload({
 				loading: false,
 				previewUrl: dataUrl,
@@ -14593,6 +14714,7 @@ function App() {
 			...prev,
 			alamat: parsed.address
 		}));
+		setIsAlamatManual(true);
 		setShareloctUpload({
 			loading: false,
 			previewUrl: null,
@@ -14838,6 +14960,7 @@ function App() {
 								setForm((prev) => {
 									const next = updater(prev);
 									if (next.nama !== prev.nama) setIsNamaManual(Boolean(next.nama.trim()));
+									if (next.alamat !== prev.alamat) setIsAlamatManual(Boolean(next.alamat.trim()));
 									return next;
 								});
 								setIsManualEdit(false);
