@@ -102,6 +102,38 @@ test('parseNotaOcrText extracts total nominal, DP, phone, and lunas status', () 
   assert.equal(missingTotalLabel.nama, 'BAPAK HENDRA');
   assert.equal(missingTotalLabel.alamat, 'KEC. SUMBERSARI');
 
+  // Even when all three labels are garbled by OCR, math triple (7.785.000 - 70.000 = 7.715.000) resolves exact TOTAL
+  const garbledLabelsMathProof = parseNotaOcrText(
+    [
+      'Kepada Ylh.',
+      'SADI WIDIANTO',
+      'KEC. RANDUAGUNG LMJ',
+      'H4RGA N0RMAL | Rp 7.785.000',
+      'D1SK0M | Rp 70.000',
+      '10TA1 | Rp 7.715.000',
+    ].join('\n')
+  );
+  assert.equal(garbledLabelsMathProof.nominal, 7715000);
+  assert.equal(garbledLabelsMathProof.nama, 'SADI WIDIANTO');
+  assert.equal(garbledLabelsMathProof.alamat, 'KEC. RANDUAGUNG LMJ');
+  assert.ok(garbledLabelsMathProof.summary.includes('KEC. RANDUAGUNG LMJ'));
+
+  // Wrapped summary rows where amounts land on the next line
+  const wrappedRows = parseNotaOcrText(
+    [
+      'Kepada Yth.',
+      'SADI WIDIANTO',
+      'KEC. RANDUAGUNG LMJ',
+      'HARGA NORMAL',
+      'Rp 7.785.000',
+      'DISKON',
+      'Rp 70.000',
+      'TOTAL',
+      'Rp 7.715.000',
+    ].join('\n')
+  );
+  assert.equal(wrappedRows.nominal, 7715000);
+
   const lunasNota = parseNotaOcrText('Total Bayar Rp 750.000\nSTATUS: LUNAS');
   assert.equal(lunasNota.nominal, 750000);
   assert.equal(lunasNota.isLunas, true);

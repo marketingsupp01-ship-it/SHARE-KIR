@@ -14194,7 +14194,7 @@ var require_PSM = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		RAW_LINE: "13"
 	};
 }));
-// src/utils/ocrParser.ts
+// src/utils/imagePreprocess.ts
 var import_src = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	/**
 	*
@@ -14223,6 +14223,175 @@ var import_src = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 		...Tesseract
 	};
 })))(), 1);
+/**
+* Removes long continuous straight horizontal and vertical table border lines
+* while keeping short text strokes (letters/digits) intact.
+*/
+function removeStraightTableLines(luminance, width, height, darkThreshold = 175) {
+	const output = new Uint8Array(luminance);
+	const isDark = (x, y) => x >= 0 && x < width && y >= 0 && y < height && luminance[y * width + x] < darkThreshold;
+	const minHRun = Math.max(80, Math.floor(width * .25));
+	const minVRun = Math.max(48, Math.floor(height * .25));
+	const hMask = new Uint8Array(width * height);
+	const vMask = new Uint8Array(width * height);
+	for (let y = 0; y < height; y += 1) {
+		let runStart = -1;
+		let gap = 0;
+		for (let x = 0; x <= width; x += 1) if (x < width && isDark(x, y)) {
+			if (runStart < 0) runStart = x;
+			gap = 0;
+		} else if (runStart >= 0) {
+			gap += 1;
+			if (gap > 2 || x === width) {
+				const runEnd = x - gap;
+				if (runEnd - runStart + 1 >= minHRun) for (let rx = runStart; rx <= runEnd; rx += 1) hMask[y * width + rx] = 1;
+				runStart = -1;
+				gap = 0;
+			}
+		}
+	}
+	for (let x = 0; x < width; x += 1) {
+		let runStart = -1;
+		let gap = 0;
+		for (let y = 0; y <= height; y += 1) if (y < height && isDark(x, y)) {
+			if (runStart < 0) runStart = y;
+			gap = 0;
+		} else if (runStart >= 0) {
+			gap += 1;
+			if (gap > 2 || y === height) {
+				const runEnd = y - gap;
+				if (runEnd - runStart + 1 >= minVRun) for (let ry = runStart; ry <= runEnd; ry += 1) vMask[ry * width + x] = 1;
+				runStart = -1;
+				gap = 0;
+			}
+		}
+	}
+	for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+		const idx = y * width + x;
+		const inH = hMask[idx] === 1;
+		const inV = vMask[idx] === 1;
+		if (!inH && !inV) continue;
+		if (inH && inV) {
+			output[idx] = 255;
+			continue;
+		}
+		if (inH) {
+			if (!((isDark(x, y - 3) && !vMask[(y - 3) * width + x] || isDark(x, y - 4) && !vMask[(y - 4) * width + x]) && (isDark(x, y + 3) && !vMask[(y + 3) * width + x] || isDark(x, y + 4) && !vMask[(y + 4) * width + x]))) output[idx] = 255;
+		} else if (!((isDark(x - 3, y) && !hMask[y * width + (x - 3)] || isDark(x - 4, y) && !hMask[y * width + (x - 4)]) && (isDark(x + 3, y) && !hMask[y * width + (x + 3)] || isDark(x + 4, y) && !hMask[y * width + (x + 4)]))) output[idx] = 255;
+	}
+	return output;
+}
+function renderCleanedCrop(img, rect, targetMinWidth, maxScale, stripLines) {
+	const srcX = Math.max(0, Math.floor(img.naturalWidth * rect.x));
+	const srcY = Math.max(0, Math.floor(img.naturalHeight * rect.y));
+	const srcW = Math.max(1, Math.min(img.naturalWidth - srcX, Math.floor(img.naturalWidth * rect.w)));
+	const srcH = Math.max(1, Math.min(img.naturalHeight - srcY, Math.floor(img.naturalHeight * rect.h)));
+	const scale = Math.min(maxScale, Math.max(1, targetMinWidth / srcW));
+	const outW = Math.round(srcW * scale);
+	const outH = Math.round(srcH * scale);
+	const pad = Math.round(Math.max(24, Math.min(48, outW * .03)));
+	const rawCanvas = document.createElement("canvas");
+	rawCanvas.width = srcW;
+	rawCanvas.height = srcH;
+	const rawCtx = rawCanvas.getContext("2d", { willReadFrequently: true });
+	if (!rawCtx) return "";
+	rawCtx.fillStyle = "#ffffff";
+	rawCtx.fillRect(0, 0, srcW, srcH);
+	rawCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
+	const imageData = rawCtx.getImageData(0, 0, srcW, srcH);
+	const px = imageData.data;
+	const lum = new Uint8Array(srcW * srcH);
+	for (let i = 0, p = 0; i < lum.length; i += 1, p += 4) {
+		const rawLum = .299 * px[p] + .587 * px[p + 1] + .114 * px[p + 2];
+		lum[i] = Math.round(rawLum);
+	}
+	const cleaned = stripLines ? removeStraightTableLines(lum, srcW, srcH) : lum;
+	for (let i = 0, p = 0; i < cleaned.length; i += 1, p += 4) {
+		const v = cleaned[i];
+		const contrasted = v > 210 ? 255 : v < 110 ? 0 : Math.round((v - 110) / 100 * 255);
+		px[p] = contrasted;
+		px[p + 1] = contrasted;
+		px[p + 2] = contrasted;
+		px[p + 3] = 255;
+	}
+	rawCtx.putImageData(imageData, 0, 0);
+	const outCanvas = document.createElement("canvas");
+	outCanvas.width = outW + pad * 2;
+	outCanvas.height = outH + pad * 2;
+	const outCtx = outCanvas.getContext("2d");
+	if (!outCtx) return rawCanvas.toDataURL("image/png");
+	outCtx.fillStyle = "#ffffff";
+	outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+	outCtx.imageSmoothingEnabled = true;
+	outCtx.imageSmoothingQuality = "high";
+	outCtx.drawImage(rawCanvas, pad, pad, outW, outH);
+	return outCanvas.toDataURL("image/png");
+}
+function loadImage(dataUrl) {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => resolve(img);
+		img.onerror = () => reject(/* @__PURE__ */ new Error("Gagal memuat gambar untuk OCR."));
+		img.src = dataUrl;
+	});
+}
+async function prepareNotaOcrImages(imageDataUrl) {
+	if (typeof document === "undefined" || typeof Image === "undefined") return {
+		isLandscape: false,
+		fullDataUrl: imageDataUrl
+	};
+	try {
+		const img = await loadImage(imageDataUrl);
+		const isLandscape = img.naturalWidth > img.naturalHeight * 1.1;
+		const fullDataUrl = renderCleanedCrop(img, {
+			x: 0,
+			y: 0,
+			w: 1,
+			h: 1
+		}, 1800, 2, true) || imageDataUrl;
+		if (!isLandscape) return {
+			isLandscape: false,
+			fullDataUrl
+		};
+		const headerCropDataUrl = renderCleanedCrop(img, {
+			x: .45,
+			y: 0,
+			w: .54,
+			h: .23
+		}, 1800, 3, true);
+		const totalsCropDataUrl = renderCleanedCrop(img, {
+			x: .45,
+			y: .56,
+			w: .54,
+			h: .3
+		}, 1800, 3, true);
+		return {
+			isLandscape: true,
+			fullDataUrl,
+			headerCropDataUrl: headerCropDataUrl || void 0,
+			totalsCropDataUrl: totalsCropDataUrl || void 0
+		};
+	} catch {
+		return {
+			isLandscape: false,
+			fullDataUrl: imageDataUrl
+		};
+	}
+}
+async function prepareSimpleOcrImage(imageDataUrl) {
+	if (typeof document === "undefined" || typeof Image === "undefined") return imageDataUrl;
+	try {
+		return renderCleanedCrop(await loadImage(imageDataUrl), {
+			x: 0,
+			y: 0,
+			w: 1,
+			h: 1
+		}, 1600, 2, false) || imageDataUrl;
+	} catch {
+		return imageDataUrl;
+	}
+}
+// src/utils/ocrParser.ts
 function extractAmountsFromLine(line) {
 	const matches = line.replace(/(rp\.?\s*)(\d{1,3})\s+(\d{3})(?:\s+(\d{3}))?/gi, (_m, _p, a, b, c) => c ? `Rp ${a}.${b}.${c}` : `Rp ${a}.${b}`).match(/(?:rp\.?\s*)?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|(?:rp\.?\s*)?\d{4,}/gi);
 	if (!matches) return [];
@@ -14257,8 +14426,8 @@ function extractRecipientAndAddress(lines) {
 	let nama = "";
 	let alamat = "";
 	let recipientBlockIndex = -1;
-	const primaryLabelPattern = /\b(?:kepada\s+(?:yang\s+terhormat|yth\.?|y\.?\s*t\.?\s*h\.?)|yang\s+terhormat|kepada)\b\s*[:\-.,]?\s*(.*)$/i;
-	const secondaryLabelPattern = /\b(?:tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|yth\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
+	const primaryLabelPattern = /\b(?:k[eo]p[ao]d[ao](?:\s+(?:yang\s+terh[o0]rm[ao]t|y[t7l1v]h\.?|y\.?\s*t\.?\s*h\.?))?|kpd\.?\s*(?:y[t7l1v]h\.?)?|yang\s+terh[o0]rm[ao]t)\b\s*[:\-.,]?\s*(.*)$/i;
+	const secondaryLabelPattern = /\b(?:tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|y[t7l1v]h\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
 	const findMatch = (pattern) => {
 		for (let i = 0; i < lines.length; i += 1) {
 			const cleanedLine = stripTableBorderNoise(lines[i]);
@@ -14317,7 +14486,7 @@ function extractRecipientAndAddress(lines) {
 				if (i > startIdx + 2) break;
 				continue;
 			}
-			if (/\b(?:kec\.?|kecamatan|jl\.?|jalan|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|dusun|dsn\.?)\b/i.test(line)) {
+			if (/\b(?:k[eo]c\.?|kecamatan|jl\.?|jalan|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|dusun|dsn\.?)\b/i.test(line)) {
 				const cleanedAddr = sanitizeNotaAddress(line);
 				if (cleanedAddr) {
 					alamat = cleanedAddr;
@@ -14331,6 +14500,23 @@ function extractRecipientAndAddress(lines) {
 		alamat
 	};
 }
+function findExactDiscountTriple(amounts) {
+	const unique = Array.from(new Set(amounts.filter((n) => n >= 1e3))).sort((a, b) => b - a);
+	if (unique.length < 3 || unique.length > 25) return 0;
+	for (let i = 0; i < unique.length; i += 1) {
+		const normal = unique[i];
+		for (let j = i + 1; j < unique.length; j += 1) {
+			const afterDiscount = unique[j];
+			const diff = normal - afterDiscount;
+			if (diff <= 0 || diff > normal * .5) continue;
+			if (unique.includes(diff) && diff < afterDiscount) return afterDiscount;
+		}
+	}
+	return 0;
+}
+var DISKON_REGEX = /\b(?:d[i1l]sk[o0][nm]|discount|disc\.?|potongan)\b/i;
+var HARGA_NORMAL_REGEX = /\b(?:h[ao]rg[ao]\s*n[o0]rm[ao]l|sub\s*t[o0]t[ao]l|subtotal|jumlah\s*h[ao]rg[ao])\b/i;
+var TOTAL_REGEX = /\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|total\s*akhir|jumlah\s*bayar|total|t[o0][t7i][a4][l1i]|iotal|tdtal|tagihan)\b/i;
 function parseNotaOcrText(rawText) {
 	const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 	const normalizedFull = rawText.toLowerCase();
@@ -14343,37 +14529,49 @@ function parseNotaOcrText(rawText) {
 	let postDiskonFallback = 0;
 	let explicitTotal = 0;
 	let maxCandidate = 0;
+	const allAmounts = [];
 	for (let i = 0; i < lines.length; i += 1) {
 		const line = lines[i];
-		const amounts = extractAmountsFromLine(line);
+		let amounts = extractAmountsFromLine(line);
+		const hasDiskonLabel = DISKON_REGEX.test(line);
+		const hasNormalLabel = HARGA_NORMAL_REGEX.test(line);
+		const hasTotalLabel = TOTAL_REGEX.test(line) && !/^\s*no\.?\s+nama\s+barang/i.test(line);
+		const hasDpLabel = /\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line);
+		if (amounts.length === 0 && i + 1 < lines.length && (hasDiskonLabel || hasNormalLabel || hasTotalLabel || hasDpLabel)) {
+			const nextAmounts = extractAmountsFromLine(lines[i + 1]);
+			if (nextAmounts.length > 0 && !DISKON_REGEX.test(lines[i + 1]) && !HARGA_NORMAL_REGEX.test(lines[i + 1]) && !TOTAL_REGEX.test(lines[i + 1])) amounts = nextAmounts;
+		}
 		if (amounts.length === 0) {
-			if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) diskonIndex = i;
+			if (hasDiskonLabel) diskonIndex = i;
 			continue;
 		}
 		const lastAmount = amounts[amounts.length - 1];
 		const lineMax = Math.max(...amounts);
-		if (/\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line)) {
+		allAmounts.push(...amounts);
+		if (hasDpLabel) {
 			dp = lastAmount;
 			continue;
 		}
-		if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) {
+		if (hasDiskonLabel) {
 			diskonIndex = i;
 			diskonAmount = lastAmount;
 			continue;
 		}
-		if (/\b(?:harga\s*normal|sub\s*total|subtotal|jumlah\s*harga)\b/i.test(line)) {
+		if (hasNormalLabel) {
 			hargaNormal = Math.max(hargaNormal, lastAmount);
 			if (lineMax > maxCandidate) maxCandidate = lineMax;
 			continue;
 		}
-		if (/\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|total\s*akhir|jumlah\s*bayar|total|t[o0]t[a4]l|iotal|tagihan)\b/i.test(line) && !/^\s*no\.?\s+nama\s+barang/i.test(line)) {
+		if (hasTotalLabel) {
 			if (diskonIndex >= 0 && i > diskonIndex) totalAfterDiskon = lastAmount;
 			else explicitTotal = lastAmount;
 		} else if (diskonIndex >= 0 && i > diskonIndex && i <= diskonIndex + 3 && postDiskonFallback === 0 && !/\b(?:perhatian|hormat|surat\s+jalan|ditukar|dikembalikan)\b/i.test(line)) postDiskonFallback = lastAmount;
 		if (lineMax > maxCandidate) maxCandidate = lineMax;
 	}
+	const verifiedTotalFromMath = findExactDiscountTriple(allAmounts);
 	let nominal = 0;
 	if (totalAfterDiskon > 0) nominal = totalAfterDiskon;
+	else if (verifiedTotalFromMath > 0) nominal = verifiedTotalFromMath;
 	else if (hargaNormal > 0 && diskonAmount > 0 && hargaNormal > diskonAmount) nominal = hargaNormal - diskonAmount;
 	else if (postDiskonFallback > 0 && diskonAmount > 0 && maxCandidate > postDiskonFallback && postDiskonFallback >= diskonAmount) nominal = postDiskonFallback;
 	else if (explicitTotal > 0) nominal = diskonAmount > 0 && hargaNormal > 0 && explicitTotal === hargaNormal && explicitTotal > diskonAmount ? explicitTotal - diskonAmount : explicitTotal;
@@ -14382,12 +14580,14 @@ function parseNotaOcrText(rawText) {
 	const phoneInfo = extractPhoneFromText(rawText);
 	const { nama: extractedNama, alamat } = extractRecipientAndAddress(lines);
 	const nama = extractedNama || sanitizeNotaRecipientName(phoneInfo.name);
-	let summary = "Nota berhasil dibaca di browser.";
+	const summaryParts = [];
 	if (nominal > 0 && dp > 0) {
 		const sisa = Math.max(0, nominal - dp);
-		summary = `Nota ${formatRupiah(nominal)} · DP ${formatRupiah(dp)} · Sisa ${formatRupiah(sisa)}`;
-	} else if (nominal > 0) summary = `Tagihan nota terbaca: ${formatRupiah(nominal)}`;
-	if (nama) summary = `${summary} · ${nama}`;
+		summaryParts.push(`Nota ${formatRupiah(nominal)} · DP ${formatRupiah(dp)} · Sisa ${formatRupiah(sisa)}`);
+	} else if (nominal > 0) summaryParts.push(`Tagihan nota terbaca: ${formatRupiah(nominal)}`);
+	else summaryParts.push("Nota berhasil dibaca di browser.");
+	if (nama) summaryParts.push(nama);
+	if (alamat) summaryParts.push(alamat);
 	return {
 		nominal,
 		dp,
@@ -14395,7 +14595,7 @@ function parseNotaOcrText(rawText) {
 		nama,
 		nomer: phoneInfo.phone ? normalizePhoneNumber(phoneInfo.phone) : "",
 		alamat,
-		summary
+		summary: summaryParts.join(" · ")
 	};
 }
 function parseShareloctOcrText(rawText) {
@@ -14422,22 +14622,71 @@ function parseContactOcrText(rawText) {
 	};
 }
 // src/utils/browserOcr.ts
-async function extractImageInBrowser(mode, imageDataUrl) {
-	if (typeof import_src.default?.recognize !== "function") throw new Error("Mesin pembaca gambar browser tidak tersedia.");
-	let rawText = "";
+async function createOcrWorker() {
 	try {
-		rawText = (await import_src.default.recognize(imageDataUrl, "ind+eng")).data.text || "";
+		return await import_src.default.createWorker("ind+eng");
 	} catch {
-		try {
-			rawText = (await import_src.default.recognize(imageDataUrl, "eng")).data.text || "";
-		} catch (err) {
-			const detail = err instanceof Error ? err.message : "";
-			throw new Error(detail ? `Gagal membaca gambar di browser (${detail}). Pastikan koneksi internet stabil atau isi data secara manual.` : "Gagal membaca gambar di browser. Pastikan koneksi internet stabil atau isi data secara manual.");
-		}
+		return await import_src.default.createWorker("eng");
 	}
-	if (mode === "nota") return parseNotaOcrText(rawText);
-	if (mode === "shareloct") return parseShareloctOcrText(rawText);
-	return parseContactOcrText(rawText);
+}
+async function extractImageInBrowser(mode, imageDataUrl) {
+	if (typeof import_src.default?.createWorker !== "function") throw new Error("Mesin pembaca gambar browser tidak tersedia.");
+	let worker = null;
+	try {
+		worker = await createOcrWorker();
+		await worker.setParameters({ preserve_interword_spaces: "1" });
+		if (mode === "nota") {
+			const prepared = await prepareNotaOcrImages(imageDataUrl);
+			let headerText = "";
+			let totalsText = "";
+			if (prepared.isLandscape && prepared.headerCropDataUrl && prepared.totalsCropDataUrl) {
+				await worker.setParameters({ tessedit_pageseg_mode: import_src.default.PSM.SINGLE_BLOCK });
+				headerText = (await worker.recognize(prepared.headerCropDataUrl)).data.text || "";
+				totalsText = (await worker.recognize(prepared.totalsCropDataUrl)).data.text || "";
+			}
+			const cropCombined = [headerText, totalsText].filter(Boolean).join("\n");
+			const cropParsed = cropCombined ? parseNotaOcrText(cropCombined) : null;
+			let fullParsed = null;
+			if (!cropParsed || cropParsed.nominal <= 0 || !cropParsed.nama || !cropParsed.alamat) {
+				await worker.setParameters({ tessedit_pageseg_mode: import_src.default.PSM.AUTO });
+				fullParsed = parseNotaOcrText((await worker.recognize(prepared.fullDataUrl)).data.text || "");
+			}
+			if (cropParsed && fullParsed) {
+				const nominal = cropParsed.nominal > 0 ? cropParsed.nominal : fullParsed.nominal;
+				const dp = cropParsed.dp > 0 ? cropParsed.dp : fullParsed.dp;
+				const nama = cropParsed.nama || fullParsed.nama;
+				const alamat = cropParsed.alamat || fullParsed.alamat;
+				const nomer = cropParsed.nomer || fullParsed.nomer;
+				const isLunas = cropParsed.isLunas || fullParsed.isLunas;
+				const parts = [];
+				if (nominal > 0 && dp > 0) parts.push(`Nota Rp ${new Intl.NumberFormat("id-ID").format(nominal)} · DP Rp ${new Intl.NumberFormat("id-ID").format(dp)} · Sisa Rp ${new Intl.NumberFormat("id-ID").format(Math.max(0, nominal - dp))}`);
+				else if (nominal > 0) parts.push(`Tagihan nota terbaca: Rp ${new Intl.NumberFormat("id-ID").format(nominal)}`);
+				else parts.push("Nota berhasil dibaca di browser.");
+				if (nama) parts.push(nama);
+				if (alamat) parts.push(alamat);
+				return {
+					nominal,
+					dp,
+					isLunas,
+					nama,
+					nomer,
+					alamat,
+					summary: parts.join(" · ")
+				};
+			}
+			return cropParsed ?? fullParsed ?? parseNotaOcrText("");
+		}
+		const cleanedUrl = await prepareSimpleOcrImage(imageDataUrl);
+		await worker.setParameters({ tessedit_pageseg_mode: import_src.default.PSM.AUTO });
+		const rawText = (await worker.recognize(cleanedUrl)).data.text || "";
+		if (mode === "shareloct") return parseShareloctOcrText(rawText);
+		return parseContactOcrText(rawText);
+	} catch (err) {
+		const detail = err instanceof Error ? err.message : "";
+		throw new Error(detail ? `Gagal membaca gambar di browser (${detail}). Pastikan koneksi internet stabil atau isi data secara manual.` : "Gagal membaca gambar di browser. Pastikan koneksi internet stabil atau isi data secara manual.");
+	} finally {
+		if (worker) await worker.terminate().catch(() => {});
+	}
 }
 // src/App.tsx
 var INITIAL_FORM = {

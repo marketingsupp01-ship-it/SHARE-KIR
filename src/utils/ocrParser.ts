@@ -78,11 +78,11 @@ function extractRecipientAndAddress(lines: string[]): { nama: string; alamat: st
   let alamat = '';
   let recipientBlockIndex = -1;
 
-  // Prioritize explicit "Kepada Yang Terhormat" / "Kepada Yth." headers first
+  // Prioritize explicit "Kepada Yang Terhormat" / "Kepada Yth." headers (tolerating minor OCR typos)
   const primaryLabelPattern =
-    /\b(?:kepada\s+(?:yang\s+terhormat|yth\.?|y\.?\s*t\.?\s*h\.?)|yang\s+terhormat|kepada)\b\s*[:\-.,]?\s*(.*)$/i;
+    /\b(?:k[eo]p[ao]d[ao](?:\s+(?:yang\s+terh[o0]rm[ao]t|y[t7l1v]h\.?|y\.?\s*t\.?\s*h\.?))?|kpd\.?\s*(?:y[t7l1v]h\.?)?|yang\s+terh[o0]rm[ao]t)\b\s*[:\-.,]?\s*(.*)$/i;
   const secondaryLabelPattern =
-    /\b(?:tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|yth\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
+    /\b(?:tuan\s*\/?\s*toko|tn\.?\s*\/?\s*ny\.?|bpk\.?\s*\/?\s*ibu|nama\s+(?:penerima|pelanggan|pembeli|toko)|penerima|customer|pelanggan|pembeli|atas\s+nama|a\/n|bill\s+to|ship\s+to|y[t7l1v]h\.?|nama)\b\s*[:\-]?\s*(.*)$/i;
 
   const findMatch = (pattern: RegExp) => {
     for (let i = 0; i < lines.length; i += 1) {
@@ -135,7 +135,6 @@ function extractRecipientAndAddress(lines: string[]): { nama: string; alamat: st
           const cleanedAddr = sanitizeNotaAddress(line);
           if (cleanedAddr) addrLines.push(cleanedAddr);
         } else if (addrLines.length > 0 && !/\b(?:telp|tlp|hp|wa|08\d{6,})\b/i.test(line)) {
-          // Stop if it doesn't look like a continuation
           break;
         }
       }
@@ -154,7 +153,7 @@ function extractRecipientAndAddress(lines: string[]): { nama: string; alamat: st
         if (i > startIdx + 2) break;
         continue;
       }
-      if (/\b(?:kec\.?|kecamatan|jl\.?|jalan|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|dusun|dsn\.?)\b/i.test(line)) {
+      if (/\b(?:k[eo]c\.?|kecamatan|jl\.?|jalan|desa|ds\.?|kel\.?|kelurahan|kab\.?|kabupaten|dusun|dsn\.?)\b/i.test(line)) {
         const cleanedAddr = sanitizeNotaAddress(line);
         if (cleanedAddr) {
           alamat = cleanedAddr;
@@ -166,6 +165,30 @@ function extractRecipientAndAddress(lines: string[]): { nama: string; alamat: st
 
   return { nama, alamat };
 }
+
+function findExactDiscountTriple(amounts: number[]): number {
+  const unique = Array.from(new Set(amounts.filter((n) => n >= 1000))).sort((a, b) => b - a);
+  if (unique.length < 3 || unique.length > 25) return 0;
+
+  // Prefer the largest triple (A > C > B) where A - B === C and discount B <= 50% of A
+  for (let i = 0; i < unique.length; i += 1) {
+    const normal = unique[i];
+    for (let j = i + 1; j < unique.length; j += 1) {
+      const afterDiscount = unique[j];
+      const diff = normal - afterDiscount;
+      if (diff <= 0 || diff > normal * 0.5) continue;
+      if (unique.includes(diff) && diff < afterDiscount) {
+        return afterDiscount;
+      }
+    }
+  }
+  return 0;
+}
+
+const DISKON_REGEX = /\b(?:d[i1l]sk[o0][nm]|discount|disc\.?|potongan)\b/i;
+const HARGA_NORMAL_REGEX = /\b(?:h[ao]rg[ao]\s*n[o0]rm[ao]l|sub\s*t[o0]t[ao]l|subtotal|jumlah\s*h[ao]rg[ao])\b/i;
+const TOTAL_REGEX =
+  /\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|total\s*akhir|jumlah\s*bayar|total|t[o0][t7i][a4][l1i]|iotal|tdtal|tagihan)\b/i;
 
 export function parseNotaOcrText(rawText: string): {
   nominal: number;
@@ -194,12 +217,27 @@ export function parseNotaOcrText(rawText: string): {
   let postDiskonFallback = 0;
   let explicitTotal = 0;
   let maxCandidate = 0;
+  const allAmounts: number[] = [];
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const amounts = extractAmountsFromLine(line);
+    let amounts = extractAmountsFromLine(line);
+    const hasDiskonLabel = DISKON_REGEX.test(line);
+    const hasNormalLabel = HARGA_NORMAL_REGEX.test(line);
+    const hasTotalLabel =
+      TOTAL_REGEX.test(line) && !/^\s*no\.?\s+nama\s+barang/i.test(line);
+    const hasDpLabel = /\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line);
+
+    // If a summary label is alone on a line, peek at the next line for its wrapped currency amount
+    if (amounts.length === 0 && i + 1 < lines.length && (hasDiskonLabel || hasNormalLabel || hasTotalLabel || hasDpLabel)) {
+      const nextAmounts = extractAmountsFromLine(lines[i + 1]);
+      if (nextAmounts.length > 0 && !DISKON_REGEX.test(lines[i + 1]) && !HARGA_NORMAL_REGEX.test(lines[i + 1]) && !TOTAL_REGEX.test(lines[i + 1])) {
+        amounts = nextAmounts;
+      }
+    }
+
     if (amounts.length === 0) {
-      if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) {
+      if (hasDiskonLabel) {
         diskonIndex = i;
       }
       continue;
@@ -207,30 +245,26 @@ export function parseNotaOcrText(rawText: string): {
 
     const lastAmount = amounts[amounts.length - 1];
     const lineMax = Math.max(...amounts);
+    allAmounts.push(...amounts);
 
-    if (/\b(?:dp|uang\s*muka|down\s*payment|panjar)\b/i.test(line)) {
+    if (hasDpLabel) {
       dp = lastAmount;
       continue;
     }
 
-    if (/\b(?:diskon|discount|disc\.?|potongan)\b/i.test(line)) {
+    if (hasDiskonLabel) {
       diskonIndex = i;
       diskonAmount = lastAmount;
       continue;
     }
 
-    if (/\b(?:harga\s*normal|sub\s*total|subtotal|jumlah\s*harga)\b/i.test(line)) {
+    if (hasNormalLabel) {
       hargaNormal = Math.max(hargaNormal, lastAmount);
       if (lineMax > maxCandidate) maxCandidate = lineMax;
       continue;
     }
 
-    const isTotalLine =
-      /\b(?:grand\s*total|total\s*bayar|total\s*tagihan|total\s*nota|total\s*harga|total\s*akhir|jumlah\s*bayar|total|t[o0]t[a4]l|iotal|tagihan)\b/i.test(
-        line
-      ) && !/^\s*no\.?\s+nama\s+barang/i.test(line);
-
-    if (isTotalLine) {
+    if (hasTotalLabel) {
       if (diskonIndex >= 0 && i > diskonIndex) {
         totalAfterDiskon = lastAmount;
       } else {
@@ -243,16 +277,20 @@ export function parseNotaOcrText(rawText: string): {
       postDiskonFallback === 0 &&
       !/\b(?:perhatian|hormat|surat\s+jalan|ditukar|dikembalikan)\b/i.test(line)
     ) {
-      // OCR may garble the "TOTAL" label right beneath "DISKON"
       postDiskonFallback = lastAmount;
     }
 
     if (lineMax > maxCandidate) maxCandidate = lineMax;
   }
 
+  // Exact arithmetic proof: HARGA NORMAL - DISKON = TOTAL (survives garbled labels!)
+  const verifiedTotalFromMath = findExactDiscountTriple(allAmounts);
+
   let nominal = 0;
   if (totalAfterDiskon > 0) {
     nominal = totalAfterDiskon;
+  } else if (verifiedTotalFromMath > 0) {
+    nominal = verifiedTotalFromMath;
   } else if (hargaNormal > 0 && diskonAmount > 0 && hargaNormal > diskonAmount) {
     nominal = hargaNormal - diskonAmount;
   } else if (
@@ -277,15 +315,20 @@ export function parseNotaOcrText(rawText: string): {
   const { nama: extractedNama, alamat } = extractRecipientAndAddress(lines);
   const nama = extractedNama || sanitizeNotaRecipientName(phoneInfo.name);
 
-  let summary = 'Nota berhasil dibaca di browser.';
+  const summaryParts: string[] = [];
   if (nominal > 0 && dp > 0) {
     const sisa = Math.max(0, nominal - dp);
-    summary = `Nota ${formatRupiah(nominal)} · DP ${formatRupiah(dp)} · Sisa ${formatRupiah(sisa)}`;
+    summaryParts.push(`Nota ${formatRupiah(nominal)} · DP ${formatRupiah(dp)} · Sisa ${formatRupiah(sisa)}`);
   } else if (nominal > 0) {
-    summary = `Tagihan nota terbaca: ${formatRupiah(nominal)}`;
+    summaryParts.push(`Tagihan nota terbaca: ${formatRupiah(nominal)}`);
+  } else {
+    summaryParts.push('Nota berhasil dibaca di browser.');
   }
   if (nama) {
-    summary = `${summary} · ${nama}`;
+    summaryParts.push(nama);
+  }
+  if (alamat) {
+    summaryParts.push(alamat);
   }
 
   return {
@@ -295,7 +338,7 @@ export function parseNotaOcrText(rawText: string): {
     nama,
     nomer: phoneInfo.phone ? normalizePhoneNumber(phoneInfo.phone) : '',
     alamat,
-    summary,
+    summary: summaryParts.join(' · '),
   };
 }
 
