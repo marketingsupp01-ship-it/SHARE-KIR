@@ -12060,6 +12060,28 @@ function parseShareloctText(raw) {
 		mapUrl
 	};
 }
+function isUrlOnlyLine(line) {
+	const trimmed = line.trim();
+	if (!trimmed) return false;
+	return /^https?:\/\/\S+$/i.test(trimmed);
+}
+function mergeAddressLines(existingAddress, incomingAddress, preferIncomingFirst = false) {
+	const existingLines = existingAddress.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	const incomingLines = incomingAddress.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	if (existingLines.length === 0) return incomingLines.join("\n");
+	if (incomingLines.length === 0) return existingLines.join("\n");
+	const ordered = preferIncomingFirst ? [...incomingLines, ...existingLines] : [...existingLines, ...incomingLines];
+	const seen = /* @__PURE__ */ new Set();
+	const unique = [];
+	for (const line of ordered) {
+		const key = line.toLowerCase();
+		if (!seen.has(key)) {
+			seen.add(key);
+			unique.push(line);
+		}
+	}
+	return unique.join("\n");
+}
 function extractImageFileFromClipboard(clipboardData, defaultName = "nota-clipboard.png") {
 	if (!clipboardData) return null;
 	if (clipboardData.items) for (let i = 0; i < clipboardData.items.length; i += 1) {
@@ -12691,9 +12713,21 @@ function MessagePreview({ form, messageText, isManualEdit, copied, savedNotice, 
 	});
 }
 // src/components/SmartUploadZone.tsx
-function SmartUploadZone({ id, title, description, accept, icon, state, onFileSelected, onClear, quickTextPlaceholder, quickTextLabel, onQuickTextSubmit, clipboardActionLabel, onClipboardActionClick }) {
+function SmartUploadZone({ id, title, description, accept, icon, state, onFileSelected, onClear, quickTextPlaceholder, quickTextLabel, onQuickTextSubmit, quickTextAutoApply, clipboardActionLabel, onClipboardActionClick }) {
 	const [isDragging, setIsDragging] = import_react.useState(false);
 	const [quickText, setQuickText] = import_react.useState("");
+	const autoApplyTimerRef = import_react.useRef(null);
+	import_react.useEffect(() => {
+		return () => {
+			if (autoApplyTimerRef.current) window.clearTimeout(autoApplyTimerRef.current);
+		};
+	}, []);
+	const clearAutoApplyTimer = () => {
+		if (autoApplyTimerRef.current) {
+			window.clearTimeout(autoApplyTimerRef.current);
+			autoApplyTimerRef.current = null;
+		}
+	};
 	const handleFileChange = (e) => {
 		const file = e.target.files?.[0];
 		if (file) onFileSelected(file);
@@ -12713,12 +12747,38 @@ function SmartUploadZone({ id, title, description, accept, icon, state, onFileSe
 		const file = e.dataTransfer.files?.[0];
 		if (file) onFileSelected(file);
 	};
-	const handleApplyQuickText = () => {
-		const trimmed = quickText.trim();
-		if (!trimmed || !onQuickTextSubmit) return;
+	const handleApplyQuickText = (rawText = quickText, isExplicit = true) => {
+		clearAutoApplyTimer();
+		const trimmed = rawText.trim();
+		if (!trimmed) return;
+		if (quickTextAutoApply) {
+			if (quickTextAutoApply(trimmed, isExplicit)) setQuickText("");
+			return;
+		}
+		if (!onQuickTextSubmit) return;
 		onQuickTextSubmit(trimmed);
 		setQuickText("");
 	};
+	const handleQuickTextChange = (value) => {
+		setQuickText(value);
+		if (!quickTextAutoApply) return;
+		clearAutoApplyTimer();
+		const trimmed = value.trim();
+		if (!trimmed) return;
+		autoApplyTimerRef.current = window.setTimeout(() => {
+			if (quickTextAutoApply(trimmed, false)) setQuickText("");
+		}, 450);
+	};
+	const handleQuickTextPaste = (e) => {
+		if (!quickTextAutoApply) return;
+		const pasted = e.clipboardData.getData("text");
+		if (!pasted || !pasted.trim()) return;
+		e.preventDefault();
+		clearAutoApplyTimer();
+		if (quickTextAutoApply(pasted.trim(), true)) setQuickText("");
+		else setQuickText(pasted.trim());
+	};
+	const hasQuickText = Boolean((quickTextAutoApply || onQuickTextSubmit) && quickTextPlaceholder);
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		id: `zone-${id}`,
 		className: "flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4",
@@ -12740,7 +12800,11 @@ function SmartUploadZone({ id, title, description, accept, icon, state, onFileSe
 							})]
 						}), (state.previewUrl || state.fileName || state.summary || state.error) && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
-							onClick: onClear,
+							onClick: () => {
+								clearAutoApplyTimer();
+								setQuickText("");
+								onClear();
+							},
 							"aria-label": `Hapus file ${title}`,
 							className: "inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer",
 							children: /* @__PURE__ */ import_jsx_runtime.jsx(X, {
@@ -12827,7 +12891,7 @@ function SmartUploadZone({ id, title, description, accept, icon, state, onFileSe
 					})
 				]
 			}),
-			onQuickTextSubmit && quickTextPlaceholder && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			hasQuickText && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "mt-3 border-t border-slate-100 pt-3",
 				children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
 					htmlFor: `${id}-quick`,
@@ -12839,18 +12903,19 @@ function SmartUploadZone({ id, title, description, accept, icon, state, onFileSe
 						id: `${id}-quick`,
 						type: "text",
 						value: quickText,
-						onChange: (e) => setQuickText(e.target.value),
+						onChange: (e) => handleQuickTextChange(e.target.value),
+						onPaste: handleQuickTextPaste,
 						onKeyDown: (e) => {
 							if (e.key === "Enter") {
 								e.preventDefault();
-								handleApplyQuickText();
+								handleApplyQuickText(quickText, true);
 							}
 						},
 						placeholder: quickTextPlaceholder,
-						className: "min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						className: "min-h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:outline-none"
+					}), !quickTextAutoApply && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
-						onClick: handleApplyQuickText,
+						onClick: () => handleApplyQuickText(quickText, true),
 						disabled: !quickText.trim(),
 						className: "min-h-8 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 whitespace-nowrap shrink-0 cursor-pointer",
 						children: "Isi"
@@ -12924,21 +12989,91 @@ function TopBar({ copied, onCopy }) {
 }
 // src/utils/storage.ts
 var STORAGE_KEY = "kirimnota_dispatch_history_v1";
+var MAX_RECORDS = 200;
+var hadLoadParseError = false;
+function normalizeRecord(item, index) {
+	if (!item || typeof item !== "object") return null;
+	const raw = item;
+	return {
+		id: typeof raw.id === "string" && raw.id.trim() ? raw.id : `legacy-${Date.now()}-${index}`,
+		createdAt: typeof raw.createdAt === "string" ? raw.createdAt : (/* @__PURE__ */ new Date()).toISOString(),
+		nama: typeof raw.nama === "string" ? raw.nama : "",
+		nomer: typeof raw.nomer === "string" ? raw.nomer : "",
+		alamat: typeof raw.alamat === "string" ? raw.alamat : "",
+		catatanKhusus: typeof raw.catatanKhusus === "string" ? raw.catatanKhusus : "",
+		nominal: typeof raw.nominal === "number" && Number.isFinite(raw.nominal) ? raw.nominal : 0,
+		dp: typeof raw.dp === "number" && Number.isFinite(raw.dp) ? raw.dp : 0,
+		isLunas: Boolean(raw.isLunas),
+		formattedMessage: typeof raw.formattedMessage === "string" ? raw.formattedMessage : ""
+	};
+}
+function upsertDispatchHistory(records, data, formattedMessage, editingRecordId = null) {
+	const normalizedData = {
+		...data,
+		nama: formatRecipientName(data.nama)
+	};
+	const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+	if (editingRecordId) {
+		const existingIndex = records.findIndex((item) => item.id === editingRecordId);
+		if (existingIndex >= 0) return [
+			{
+				...records[existingIndex],
+				...normalizedData,
+				createdAt: nowIso,
+				formattedMessage
+			},
+			...records.slice(0, existingIndex),
+			...records.slice(existingIndex + 1)
+		];
+	}
+	const incomingName = formatRecipientName(normalizedData.nama);
+	const incomingPhone = normalizePhoneNumber(normalizedData.nomer);
+	if (incomingName && incomingPhone) {
+		const duplicateIndex = records.findIndex((item) => formatRecipientName(item.nama) === incomingName && normalizePhoneNumber(item.nomer) === incomingPhone);
+		if (duplicateIndex >= 0) return [
+			{
+				...records[duplicateIndex],
+				...normalizedData,
+				createdAt: nowIso,
+				formattedMessage
+			},
+			...records.slice(0, duplicateIndex),
+			...records.slice(duplicateIndex + 1)
+		];
+	}
+	return [{
+		...normalizedData,
+		id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+		createdAt: nowIso,
+		formattedMessage
+	}, ...records];
+}
 function loadDispatchHistory() {
 	try {
 		if (typeof window === "undefined" || !window.localStorage) return [];
 		const raw = window.localStorage.getItem(STORAGE_KEY);
-		if (!raw) return [];
+		if (!raw) {
+			hadLoadParseError = false;
+			return [];
+		}
 		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed : [];
+		if (!Array.isArray(parsed)) {
+			hadLoadParseError = true;
+			return [];
+		}
+		hadLoadParseError = false;
+		return parsed.map((item, idx) => normalizeRecord(item, idx)).filter((item) => item !== null);
 	} catch {
+		hadLoadParseError = true;
 		return [];
 	}
 }
 function saveDispatchHistory(records) {
 	try {
 		if (typeof window === "undefined" || !window.localStorage) return;
-		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(0, 50)));
+		if (hadLoadParseError && records.length === 0) return;
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(0, MAX_RECORDS)));
+		hadLoadParseError = false;
 	} catch {}
 }
 // node_modules/regenerator-runtime/runtime.js
@@ -14785,6 +14920,7 @@ function App() {
 	const [contactUpload, setContactUpload] = import_react.useState(INITIAL_UPLOAD_STATE);
 	const [copied, setCopied] = import_react.useState(false);
 	const [savedNotice, setSavedNotice] = import_react.useState(false);
+	const [editingRecordId, setEditingRecordId] = import_react.useState(null);
 	const [history, setHistory] = import_react.useState(() => loadDispatchHistory());
 	const copyTimerRef = import_react.useRef(null);
 	const savedTimerRef = import_react.useRef(null);
@@ -14829,12 +14965,14 @@ function App() {
 			dp: 35e4,
 			isLunas: false
 		});
+		setEditingRecordId(null);
 		setIsNamaManual(false);
 		setIsAlamatManual(false);
 		setIsManualEdit(false);
 	};
 	const handleReset = () => {
 		setForm(INITIAL_FORM);
+		setEditingRecordId(null);
 		setIsNamaManual(false);
 		setIsAlamatManual(false);
 		setIsManualEdit(false);
@@ -14844,14 +14982,8 @@ function App() {
 		setContactUpload(INITIAL_UPLOAD_STATE);
 	};
 	const handleSaveHistory = () => {
-		const newRecord = {
-			...form,
-			nama: formatRecipientName(form.nama),
-			id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-			createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-			formattedMessage: activeMessage
-		};
-		setHistory((prev) => [newRecord, ...prev]);
+		setHistory((prev) => upsertDispatchHistory(prev, form, activeMessage, editingRecordId));
+		setEditingRecordId(null);
 		showSavedNotice();
 	};
 	const handleCopyAndReset = async () => {
@@ -14860,16 +14992,11 @@ function App() {
 			...form,
 			nama: formatRecipientName(form.nama)
 		};
+		const currentEditingId = editingRecordId;
 		const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
 		await copyTextSafe(textToCopy);
 		if (shouldSave) {
-			const newRecord = {
-				...snapshotForm,
-				id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-				createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-				formattedMessage: textToCopy
-			};
-			setHistory((prev) => [newRecord, ...prev]);
+			setHistory((prev) => upsertDispatchHistory(prev, snapshotForm, textToCopy, currentEditingId));
 			showSavedNotice();
 		}
 		handleReset();
@@ -14885,6 +15012,7 @@ function App() {
 			dp: record.dp || 0,
 			isLunas: record.isLunas
 		});
+		setEditingRecordId(record.id);
 		setIsNamaManual(Boolean(record.nama.trim()));
 		setIsAlamatManual(Boolean(record.alamat.trim()));
 		setIsManualEdit(false);
@@ -14922,7 +15050,14 @@ function App() {
 				isLunas: Boolean(data.isLunas),
 				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(data.nama) : prev.nama,
 				nomer: prev.nomer.trim() ? prev.nomer : data.nomer?.trim() ? normalizePhoneNumber(data.nomer) : prev.nomer,
-				alamat: data.alamat?.trim() && (!prev.alamat.trim() || !isAlamatManual) ? data.alamat.trim() : prev.alamat
+				alamat: (() => {
+					const incomingAlamat = data.alamat?.trim() || "";
+					if (!incomingAlamat) return prev.alamat;
+					const existingLines = prev.alamat.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+					const existingIsOnlyUrls = existingLines.length > 0 && existingLines.every(isUrlOnlyLine);
+					if (!prev.alamat.trim() || !isAlamatManual || existingIsOnlyUrls) return mergeAddressLines(prev.alamat, incomingAlamat, true);
+					return prev.alamat;
+				})()
 			}));
 			setNotaUpload({
 				loading: false,
@@ -14946,9 +15081,8 @@ function App() {
 				if (!parsed.address) throw new Error("Tidak menemukan alamat atau koordinat di file tersebut.");
 				setForm((prev) => ({
 					...prev,
-					alamat: parsed.address
+					alamat: mergeAddressLines(prev.alamat, parsed.address)
 				}));
-				setIsAlamatManual(true);
 				setShareloctUpload({
 					loading: false,
 					previewUrl: null,
@@ -14986,14 +15120,11 @@ function App() {
 			const cleanAddress = data.alamat?.trim() || "";
 			const coords = data.coordinates?.trim() || "";
 			const combinedAddress = cleanAddress && coords && !cleanAddress.includes(coords) ? `${cleanAddress}\nhttps://maps.google.com/?q=${coords.replace(/\s+/g, "")}` : cleanAddress || (coords ? `https://maps.google.com/?q=${coords.replace(/\s+/g, "")}` : "");
-			if (combinedAddress) {
-				setForm((prev) => ({
-					...prev,
-					alamat: combinedAddress,
-					nama: prev.nama.trim() ? prev.nama : data.nama?.trim() ? formatRecipientName(data.nama) : prev.nama
-				}));
-				setIsAlamatManual(true);
-			}
+			if (combinedAddress) setForm((prev) => ({
+				...prev,
+				alamat: mergeAddressLines(prev.alamat, combinedAddress),
+				nama: prev.nama.trim() ? prev.nama : data.nama?.trim() ? formatRecipientName(data.nama) : prev.nama
+			}));
 			setShareloctUpload({
 				loading: false,
 				previewUrl: dataUrl,
@@ -15009,21 +15140,24 @@ function App() {
 			}));
 		}
 	};
-	const handleShareloctQuickText = (rawText) => {
-		const parsed = parseShareloctText(rawText);
-		if (!parsed.address) return;
+	const handleShareloctQuickText = (rawText, isExplicit = true) => {
+		const trimmed = rawText.trim();
+		if (!trimmed) return false;
+		if (!isExplicit && !/https?:\/\/|\d\.\d{3,}/i.test(trimmed) && trimmed.length < 5) return false;
+		const parsed = parseShareloctText(trimmed);
+		if (!parsed.address) return false;
 		setForm((prev) => ({
 			...prev,
-			alamat: parsed.address
+			alamat: mergeAddressLines(prev.alamat, parsed.address)
 		}));
-		setIsAlamatManual(true);
 		setShareloctUpload({
 			loading: false,
 			previewUrl: null,
 			fileName: null,
-			summary: parsed.coordinates ? `Shareloct diterapkan (${parsed.coordinates})` : "Tautan / alamat shareloct berhasil diisi.",
+			summary: parsed.coordinates ? `Shareloct ditambahkan (${parsed.coordinates})` : "Link / alamat shareloct ditambahkan di bawah alamat.",
 			error: null
 		});
+		return true;
 	};
 	const handleContactFile = async (file) => {
 		if (file.type === "text/vcard" || file.type === "text/x-vcard" || file.type.startsWith("text/") || /\.(vcf|vcard|txt)$/i.test(file.name)) {
@@ -15040,7 +15174,7 @@ function App() {
 					...prev,
 					nomer: parsedPhone || prev.nomer,
 					nama: parsedName.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(parsedName) : prev.nama,
-					alamat: parsedAddress && !prev.alamat.trim() ? parsedAddress : prev.alamat
+					alamat: parsedAddress ? mergeAddressLines(prev.alamat, parsedAddress, true) : prev.alamat
 				}));
 				setContactUpload({
 					loading: false,
@@ -15097,14 +15231,14 @@ function App() {
 			}));
 		}
 	};
-	const handleContactQuickText = (rawText) => {
+	const handleContactQuickText = (rawText, isExplicit = true) => {
 		const parsed = extractPhoneFromText(rawText);
-		if (!parsed.phone) {
-			setContactUpload({
+		if (!parsed.phone || !isExplicit && parsed.phone.length < 9) {
+			if (isExplicit) setContactUpload({
 				...INITIAL_UPLOAD_STATE,
 				error: "Nomor HP tidak terbaca dari teks yang dimasukkan."
 			});
-			return;
+			return false;
 		}
 		setForm((prev) => ({
 			...prev,
@@ -15118,6 +15252,7 @@ function App() {
 			summary: parsed.name ? `Terisi: ${formatRecipientName(parsed.name)} · ${parsed.phone}` : `Nomor penerima terisi: ${parsed.phone}`,
 			error: null
 		});
+		return true;
 	};
 	const handlePasteNotaFromClipboard = async () => {
 		try {
@@ -15147,30 +15282,48 @@ function App() {
 	const pasteHandlersRef = import_react.useRef({
 		nota: handleNotaFile,
 		shareloct: handleShareloctFile,
-		contact: handleContactFile
+		contact: handleContactFile,
+		shareloctText: handleShareloctQuickText,
+		contactText: handleContactQuickText
 	});
 	import_react.useEffect(() => {
 		pasteHandlersRef.current = {
 			nota: handleNotaFile,
 			shareloct: handleShareloctFile,
-			contact: handleContactFile
+			contact: handleContactFile,
+			shareloctText: handleShareloctQuickText,
+			contactText: handleContactQuickText
 		};
 	});
 	import_react.useEffect(() => {
 		const handleGlobalPaste = (event) => {
-			const imageFile = extractImageFileFromClipboard(event.clipboardData);
-			if (!imageFile) return;
-			event.preventDefault();
 			const targetEl = event.target instanceof Element ? event.target : document.activeElement;
+			const imageFile = extractImageFileFromClipboard(event.clipboardData);
+			if (imageFile) {
+				event.preventDefault();
+				if (targetEl?.closest("#zone-upload-shareloct")) {
+					pasteHandlersRef.current.shareloct(imageFile);
+					return;
+				}
+				if (targetEl?.closest("#zone-upload-nomer")) {
+					pasteHandlersRef.current.contact(imageFile);
+					return;
+				}
+				pasteHandlersRef.current.nota(imageFile);
+				return;
+			}
+			if (Boolean(targetEl?.matches("input, textarea, [contenteditable=\"true\"]"))) return;
+			const pastedText = event.clipboardData?.getData("text")?.trim();
+			if (!pastedText) return;
 			if (targetEl?.closest("#zone-upload-shareloct")) {
-				pasteHandlersRef.current.shareloct(imageFile);
+				event.preventDefault();
+				pasteHandlersRef.current.shareloctText(pastedText, true);
 				return;
 			}
 			if (targetEl?.closest("#zone-upload-nomer")) {
-				pasteHandlersRef.current.contact(imageFile);
-				return;
+				event.preventDefault();
+				pasteHandlersRef.current.contactText(pastedText, true);
 			}
-			pasteHandlersRef.current.nota(imageFile);
 		};
 		window.addEventListener("paste", handleGlobalPaste);
 		return () => {
@@ -15236,9 +15389,9 @@ function App() {
 										state: shareloctUpload,
 										onFileSelected: handleShareloctFile,
 										onClear: () => setShareloctUpload(INITIAL_UPLOAD_STATE),
-										quickTextPlaceholder: "Link Maps / alamat...",
+										quickTextPlaceholder: "Tempel link Maps / alamat (otomatis)",
 										quickTextLabel: "Tempel link shareloct atau alamat",
-										onQuickTextSubmit: handleShareloctQuickText
+										quickTextAutoApply: handleShareloctQuickText
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx(SmartUploadZone, {
 										id: "upload-nomer",
@@ -15249,9 +15402,9 @@ function App() {
 										state: contactUpload,
 										onFileSelected: handleContactFile,
 										onClear: () => setContactUpload(INITIAL_UPLOAD_STATE),
-										quickTextPlaceholder: "Nomor / teks kontak...",
+										quickTextPlaceholder: "Tempel nomor / teks kontak (otomatis)",
 										quickTextLabel: "Tempel nomor HP atau teks kontak",
-										onQuickTextSubmit: handleContactQuickText
+										quickTextAutoApply: handleContactQuickText
 									})
 								]
 							})]
@@ -15274,8 +15427,14 @@ function App() {
 							records: history,
 							onLoadRecord: handleLoadRecord,
 							onCopyRecord: (record) => triggerCopy(record.formattedMessage),
-							onDeleteRecord: (id) => setHistory((prev) => prev.filter((item) => item.id !== id)),
-							onClearAll: () => setHistory([])
+							onDeleteRecord: (id) => {
+								setHistory((prev) => prev.filter((item) => item.id !== id));
+								if (editingRecordId === id) setEditingRecordId(null);
+							},
+							onClearAll: () => {
+								setHistory([]);
+								setEditingRecordId(null);
+							}
 						})
 					]
 				}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {

@@ -300,6 +300,46 @@ export function parseShareloctText(raw: string): {
   };
 }
 
+export function isUrlOnlyLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  return /^https?:\/\/\S+$/i.test(trimmed);
+}
+
+export function mergeAddressLines(
+  existingAddress: string,
+  incomingAddress: string,
+  preferIncomingFirst = false
+): string {
+  const existingLines = existingAddress
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const incomingLines = incomingAddress
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (existingLines.length === 0) return incomingLines.join('\n');
+  if (incomingLines.length === 0) return existingLines.join('\n');
+
+  const ordered = preferIncomingFirst
+    ? [...incomingLines, ...existingLines]
+    : [...existingLines, ...incomingLines];
+
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const line of ordered) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(line);
+    }
+  }
+
+  return unique.join('\n');
+}
+
 export interface ClipboardItemLike {
   kind: string;
   type: string;

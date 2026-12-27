@@ -9,6 +9,8 @@ import {
   extractImageFileFromClipboard,
   extractPhoneFromText,
   formatRupiah,
+  isUrlOnlyLine,
+  mergeAddressLines,
   normalizePhoneNumber,
   parseNominalInput,
   parseShareloctText,
@@ -17,6 +19,7 @@ import {
 import {
   loadDispatchHistory,
   saveDispatchHistory,
+  upsertDispatchHistory,
   type DispatchRecord,
 } from './utils/storage';
 import {
@@ -133,6 +136,7 @@ export default function App() {
 
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [history, setHistory] = useState<DispatchRecord[]>(() => loadDispatchHistory());
   const copyTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
@@ -188,6 +192,7 @@ export default function App() {
       dp: 350000,
       isLunas: false,
     });
+    setEditingRecordId(null);
     setIsNamaManual(false);
     setIsAlamatManual(false);
     setIsManualEdit(false);
@@ -195,6 +200,7 @@ export default function App() {
 
   const handleReset = () => {
     setForm(INITIAL_FORM);
+    setEditingRecordId(null);
     setIsNamaManual(false);
     setIsAlamatManual(false);
     setIsManualEdit(false);
@@ -205,14 +211,8 @@ export default function App() {
   };
 
   const handleSaveHistory = () => {
-    const newRecord: DispatchRecord = {
-      ...form,
-      nama: formatRecipientName(form.nama),
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: new Date().toISOString(),
-      formattedMessage: activeMessage,
-    };
-    setHistory((prev) => [newRecord, ...prev]);
+    setHistory((prev) => upsertDispatchHistory(prev, form, activeMessage, editingRecordId));
+    setEditingRecordId(null);
     showSavedNotice();
   };
 
@@ -222,18 +222,15 @@ export default function App() {
       ...form,
       nama: formatRecipientName(form.nama),
     };
+    const currentEditingId = editingRecordId;
     const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
 
     await copyTextSafe(textToCopy);
 
     if (shouldSave) {
-      const newRecord: DispatchRecord = {
-        ...snapshotForm,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: new Date().toISOString(),
-        formattedMessage: textToCopy,
-      };
-      setHistory((prev) => [newRecord, ...prev]);
+      setHistory((prev) =>
+        upsertDispatchHistory(prev, snapshotForm, textToCopy, currentEditingId)
+      );
       showSavedNotice();
     }
 
@@ -251,6 +248,7 @@ export default function App() {
       dp: record.dp || 0,
       isLunas: record.isLunas,
     });
+    setEditingRecordId(record.id);
     setIsNamaManual(Boolean(record.nama.trim()));
     setIsAlamatManual(Boolean(record.alamat.trim()));
     setIsManualEdit(false);
@@ -305,10 +303,20 @@ export default function App() {
           : data.nomer?.trim()
             ? normalizePhoneNumber(data.nomer)
             : prev.nomer,
-        alamat:
-          data.alamat?.trim() && (!prev.alamat.trim() || !isAlamatManual)
-            ? data.alamat.trim()
-            : prev.alamat,
+        alamat: (() => {
+          const incomingAlamat = data.alamat?.trim() || '';
+          if (!incomingAlamat) return prev.alamat;
+          const existingLines = prev.alamat
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+          const existingIsOnlyUrls =
+            existingLines.length > 0 && existingLines.every(isUrlOnlyLine);
+          if (!prev.alamat.trim() || !isAlamatManual || existingIsOnlyUrls) {
+            return mergeAddressLines(prev.alamat, incomingAlamat, true);
+          }
+          return prev.alamat;
+        })(),
       }));
 
       setNotaUpload({
@@ -345,8 +353,10 @@ export default function App() {
         if (!parsed.address) {
           throw new Error('Tidak menemukan alamat atau koordinat di file tersebut.');
         }
-        setForm((prev) => ({ ...prev, alamat: parsed.address }));
-        setIsAlamatManual(true);
+        setForm((prev) => ({
+          ...prev,
+          alamat: mergeAddressLines(prev.alamat, parsed.address),
+        }));
         setShareloctUpload({
           loading: false,
           previewUrl: null,
@@ -402,14 +412,13 @@ export default function App() {
       if (combinedAddress) {
         setForm((prev) => ({
           ...prev,
-          alamat: combinedAddress,
+          alamat: mergeAddressLines(prev.alamat, combinedAddress),
           nama: prev.nama.trim()
             ? prev.nama
             : data.nama?.trim()
               ? formatRecipientName(data.nama)
               : prev.nama,
         }));
-        setIsAlamatManual(true);
       }
 
       setShareloctUpload({
@@ -428,20 +437,28 @@ export default function App() {
     }
   };
 
-  const handleShareloctQuickText = (rawText: string) => {
-    const parsed = parseShareloctText(rawText);
-    if (!parsed.address) return;
-    setForm((prev) => ({ ...prev, alamat: parsed.address }));
-    setIsAlamatManual(true);
+  const handleShareloctQuickText = (rawText: string, isExplicit = true): boolean => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return false;
+    if (!isExplicit && !/https?:\/\/|\d\.\d{3,}/i.test(trimmed) && trimmed.length < 5) {
+      return false;
+    }
+    const parsed = parseShareloctText(trimmed);
+    if (!parsed.address) return false;
+    setForm((prev) => ({
+      ...prev,
+      alamat: mergeAddressLines(prev.alamat, parsed.address),
+    }));
     setShareloctUpload({
       loading: false,
       previewUrl: null,
       fileName: null,
       summary: parsed.coordinates
-        ? `Shareloct diterapkan (${parsed.coordinates})`
-        : 'Tautan / alamat shareloct berhasil diisi.',
+        ? `Shareloct ditambahkan (${parsed.coordinates})`
+        : 'Link / alamat shareloct ditambahkan di bawah alamat.',
       error: null,
     });
+    return true;
   };
 
   const handleContactFile = async (file: File) => {
@@ -472,7 +489,9 @@ export default function App() {
             parsedName.trim() && (!prev.nama.trim() || !isNamaManual)
               ? formatRecipientName(parsedName)
               : prev.nama,
-          alamat: parsedAddress && !prev.alamat.trim() ? parsedAddress : prev.alamat,
+          alamat: parsedAddress
+            ? mergeAddressLines(prev.alamat, parsedAddress, true)
+            : prev.alamat,
         }));
 
         setContactUpload({
@@ -550,14 +569,16 @@ export default function App() {
     }
   };
 
-  const handleContactQuickText = (rawText: string) => {
+  const handleContactQuickText = (rawText: string, isExplicit = true): boolean => {
     const parsed = extractPhoneFromText(rawText);
-    if (!parsed.phone) {
-      setContactUpload({
-        ...INITIAL_UPLOAD_STATE,
-        error: 'Nomor HP tidak terbaca dari teks yang dimasukkan.',
-      });
-      return;
+    if (!parsed.phone || (!isExplicit && parsed.phone.length < 9)) {
+      if (isExplicit) {
+        setContactUpload({
+          ...INITIAL_UPLOAD_STATE,
+          error: 'Nomor HP tidak terbaca dari teks yang dimasukkan.',
+        });
+      }
+      return false;
     }
 
     setForm((prev) => ({
@@ -578,6 +599,7 @@ export default function App() {
         : `Nomor penerima terisi: ${parsed.phone}`,
       error: null,
     });
+    return true;
   };
 
   const handlePasteNotaFromClipboard = async () => {
@@ -612,6 +634,8 @@ export default function App() {
     nota: handleNotaFile,
     shareloct: handleShareloctFile,
     contact: handleContactFile,
+    shareloctText: handleShareloctQuickText,
+    contactText: handleContactQuickText,
   });
 
   useEffect(() => {
@@ -619,26 +643,47 @@ export default function App() {
       nota: handleNotaFile,
       shareloct: handleShareloctFile,
       contact: handleContactFile,
+      shareloctText: handleShareloctQuickText,
+      contactText: handleContactQuickText,
     };
   });
 
   useEffect(() => {
     const handleGlobalPaste = (event: ClipboardEvent) => {
-      const imageFile = extractImageFileFromClipboard(event.clipboardData);
-      if (!imageFile) return;
-
-      event.preventDefault();
       const targetEl = event.target instanceof Element ? event.target : document.activeElement;
+      const imageFile = extractImageFileFromClipboard(event.clipboardData);
+
+      if (imageFile) {
+        event.preventDefault();
+        if (targetEl?.closest('#zone-upload-shareloct')) {
+          void pasteHandlersRef.current.shareloct(imageFile);
+          return;
+        }
+        if (targetEl?.closest('#zone-upload-nomer')) {
+          void pasteHandlersRef.current.contact(imageFile);
+          return;
+        }
+        void pasteHandlersRef.current.nota(imageFile);
+        return;
+      }
+
+      const isTypingField = Boolean(
+        targetEl?.matches('input, textarea, [contenteditable="true"]')
+      );
+      if (isTypingField) return;
+
+      const pastedText = event.clipboardData?.getData('text')?.trim();
+      if (!pastedText) return;
 
       if (targetEl?.closest('#zone-upload-shareloct')) {
-        void pasteHandlersRef.current.shareloct(imageFile);
+        event.preventDefault();
+        pasteHandlersRef.current.shareloctText(pastedText, true);
         return;
       }
       if (targetEl?.closest('#zone-upload-nomer')) {
-        void pasteHandlersRef.current.contact(imageFile);
-        return;
+        event.preventDefault();
+        pasteHandlersRef.current.contactText(pastedText, true);
       }
-      void pasteHandlersRef.current.nota(imageFile);
     };
 
     window.addEventListener('paste', handleGlobalPaste);
@@ -696,9 +741,9 @@ export default function App() {
                   state={shareloctUpload}
                   onFileSelected={handleShareloctFile}
                   onClear={() => setShareloctUpload(INITIAL_UPLOAD_STATE)}
-                  quickTextPlaceholder="Link Maps / alamat..."
+                  quickTextPlaceholder="Tempel link Maps / alamat (otomatis)"
                   quickTextLabel="Tempel link shareloct atau alamat"
-                  onQuickTextSubmit={handleShareloctQuickText}
+                  quickTextAutoApply={handleShareloctQuickText}
                 />
 
                 <SmartUploadZone
@@ -710,9 +755,9 @@ export default function App() {
                   state={contactUpload}
                   onFileSelected={handleContactFile}
                   onClear={() => setContactUpload(INITIAL_UPLOAD_STATE)}
-                  quickTextPlaceholder="Nomor / teks kontak..."
+                  quickTextPlaceholder="Tempel nomor / teks kontak (otomatis)"
                   quickTextLabel="Tempel nomor HP atau teks kontak"
-                  onQuickTextSubmit={handleContactQuickText}
+                  quickTextAutoApply={handleContactQuickText}
                 />
               </div>
             </section>
@@ -740,10 +785,14 @@ export default function App() {
               records={history}
               onLoadRecord={handleLoadRecord}
               onCopyRecord={(record) => triggerCopy(record.formattedMessage)}
-              onDeleteRecord={(id) =>
-                setHistory((prev) => prev.filter((item) => item.id !== id))
-              }
-              onClearAll={() => setHistory([])}
+              onDeleteRecord={(id) => {
+                setHistory((prev) => prev.filter((item) => item.id !== id));
+                if (editingRecordId === id) setEditingRecordId(null);
+              }}
+              onClearAll={() => {
+                setHistory([]);
+                setEditingRecordId(null);
+              }}
             />
           </div>
 

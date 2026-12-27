@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Upload, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -22,6 +22,7 @@ interface SmartUploadZoneProps {
   quickTextPlaceholder?: string;
   quickTextLabel?: string;
   onQuickTextSubmit?: (text: string) => void;
+  quickTextAutoApply?: (text: string, isExplicit: boolean) => boolean;
   clipboardActionLabel?: string;
   onClipboardActionClick?: () => void;
 }
@@ -38,11 +39,26 @@ export function SmartUploadZone({
   quickTextPlaceholder,
   quickTextLabel,
   onQuickTextSubmit,
+  quickTextAutoApply,
   clipboardActionLabel,
   onClipboardActionClick,
 }: SmartUploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [quickText, setQuickText] = useState('');
+  const autoApplyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoApplyTimerRef.current) window.clearTimeout(autoApplyTimerRef.current);
+    };
+  }, []);
+
+  const clearAutoApplyTimer = () => {
+    if (autoApplyTimerRef.current) {
+      window.clearTimeout(autoApplyTimerRef.current);
+      autoApplyTimerRef.current = null;
+    }
+  };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -71,12 +87,51 @@ export function SmartUploadZone({
     }
   };
 
-  const handleApplyQuickText = () => {
-    const trimmed = quickText.trim();
-    if (!trimmed || !onQuickTextSubmit) return;
+  const handleApplyQuickText = (rawText = quickText, isExplicit = true) => {
+    clearAutoApplyTimer();
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    if (quickTextAutoApply) {
+      const applied = quickTextAutoApply(trimmed, isExplicit);
+      if (applied) {
+        setQuickText('');
+      }
+      return;
+    }
+    if (!onQuickTextSubmit) return;
     onQuickTextSubmit(trimmed);
     setQuickText('');
   };
+
+  const handleQuickTextChange = (value: string) => {
+    setQuickText(value);
+    if (!quickTextAutoApply) return;
+    clearAutoApplyTimer();
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    autoApplyTimerRef.current = window.setTimeout(() => {
+      const applied = quickTextAutoApply(trimmed, false);
+      if (applied) {
+        setQuickText('');
+      }
+    }, 450);
+  };
+
+  const handleQuickTextPaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    if (!quickTextAutoApply) return;
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted || !pasted.trim()) return;
+    e.preventDefault();
+    clearAutoApplyTimer();
+    const applied = quickTextAutoApply(pasted.trim(), true);
+    if (applied) {
+      setQuickText('');
+    } else {
+      setQuickText(pasted.trim());
+    }
+  };
+
+  const hasQuickText = Boolean((quickTextAutoApply || onQuickTextSubmit) && quickTextPlaceholder);
 
   return (
     <div id={`zone-${id}`} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
@@ -92,7 +147,11 @@ export function SmartUploadZone({
           {(state.previewUrl || state.fileName || state.summary || state.error) && (
             <button
               type="button"
-              onClick={onClear}
+              onClick={() => {
+                clearAutoApplyTimer();
+                setQuickText('');
+                onClear();
+              }}
               aria-label={`Hapus file ${title}`}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
             >
@@ -167,7 +226,7 @@ export function SmartUploadZone({
         )}
       </div>
 
-      {onQuickTextSubmit && quickTextPlaceholder && (
+      {hasQuickText && (
         <div className="mt-3 border-t border-slate-100 pt-3">
           <label htmlFor={`${id}-quick`} className="sr-only">
             {quickTextLabel || title}
@@ -177,24 +236,27 @@ export function SmartUploadZone({
               id={`${id}-quick`}
               type="text"
               value={quickText}
-              onChange={(e) => setQuickText(e.target.value)}
+              onChange={(e) => handleQuickTextChange(e.target.value)}
+              onPaste={handleQuickTextPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleApplyQuickText();
+                  handleApplyQuickText(quickText, true);
                 }
               }}
               placeholder={quickTextPlaceholder}
-              className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+              className="min-h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={handleApplyQuickText}
-              disabled={!quickText.trim()}
-              className="min-h-8 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Isi
-            </button>
+            {!quickTextAutoApply && (
+              <button
+                type="button"
+                onClick={() => handleApplyQuickText(quickText, true)}
+                disabled={!quickText.trim()}
+                className="min-h-8 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Isi
+              </button>
+            )}
           </div>
         </div>
       )}

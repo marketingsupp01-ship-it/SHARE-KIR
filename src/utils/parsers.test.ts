@@ -4,6 +4,8 @@ import {
   extractImageFileFromClipboard,
   extractPhoneFromText,
   formatRupiah,
+  isUrlOnlyLine,
+  mergeAddressLines,
   normalizePhoneNumber,
   parseNominalInput,
   parseShareloctText,
@@ -17,6 +19,7 @@ import {
   formatRecipientName,
   hasDeliveryData,
 } from './templateFormatter';
+import { upsertDispatchHistory } from './storage';
 import {
   parseContactOcrText,
   parseNotaOcrText,
@@ -342,5 +345,100 @@ test('formatRecipientName trims and uppercases recipient names', () => {
   assert.equal(formatRecipientName('  toko sinar makmur (pak hendra)  '), 'TOKO SINAR MAKMUR (PAK HENDRA)');
   assert.equal(formatRecipientName('Budi Santoso'), 'BUDI SANTOSO');
   assert.equal(formatRecipientName('   '), '');
+});
+
+test('mergeAddressLines keeps nota address and appends shareloct link on a new line', () => {
+  assert.equal(isUrlOnlyLine('https://maps.app.goo.gl/abc123'), true);
+  assert.equal(isUrlOnlyLine('KEC. RANDUAGUNG LMJ'), false);
+
+  assert.equal(
+    mergeAddressLines('KEC. RANDUAGUNG LMJ', 'https://maps.app.goo.gl/abc123'),
+    'KEC. RANDUAGUNG LMJ\nhttps://maps.app.goo.gl/abc123'
+  );
+  assert.equal(
+    mergeAddressLines(
+      'KEC. RANDUAGUNG LMJ\nhttps://maps.app.goo.gl/abc123',
+      'https://maps.app.goo.gl/abc123'
+    ),
+    'KEC. RANDUAGUNG LMJ\nhttps://maps.app.goo.gl/abc123'
+  );
+  assert.equal(
+    mergeAddressLines('https://maps.app.goo.gl/abc123', 'KEC. RANDUAGUNG LMJ', true),
+    'KEC. RANDUAGUNG LMJ\nhttps://maps.app.goo.gl/abc123'
+  );
+});
+
+test('upsertDispatchHistory replaces loaded record in place and allows same name with different phone', () => {
+  const initial = upsertDispatchHistory(
+    [],
+    {
+      nama: 'Sadi Widianto',
+      nomer: '0812-1111-2222',
+      alamat: 'KEC. RANDUAGUNG LMJ',
+      catatanKhusus: '',
+      nominal: 7715000,
+      dp: 0,
+      isLunas: false,
+    },
+    'pesan awal'
+  );
+  assert.equal(initial.length, 1);
+  const firstId = initial[0].id;
+
+  // Editing the loaded record replaces it instead of duplicating, even if phone changed
+  const edited = upsertDispatchHistory(
+    initial,
+    {
+      nama: 'Sadi Widianto',
+      nomer: '0812-1111-9999',
+      alamat: 'KEC. RANDUAGUNG LMJ\nhttps://maps.app.goo.gl/abc',
+      catatanKhusus: 'Titip gudang',
+      nominal: 7715000,
+      dp: 500000,
+      isLunas: false,
+    },
+    'pesan edit',
+    firstId
+  );
+  assert.equal(edited.length, 1);
+  assert.equal(edited[0].id, firstId);
+  assert.equal(edited[0].nomer, '0812-1111-9999');
+  assert.equal(edited[0].dp, 500000);
+
+  // New entry with same name AND same phone updates the existing entry (no duplicate)
+  const samePerson = upsertDispatchHistory(
+    edited,
+    {
+      nama: 'sadi widianto',
+      nomer: '+62 812-1111-9999',
+      alamat: 'KEC. RANDUAGUNG LMJ',
+      catatanKhusus: 'Update terbaru',
+      nominal: 8000000,
+      dp: 0,
+      isLunas: true,
+    },
+    'pesan update'
+  );
+  assert.equal(samePerson.length, 1);
+  assert.equal(samePerson[0].nominal, 8000000);
+  assert.equal(samePerson[0].isLunas, true);
+
+  // New entry with same name BUT DIFFERENT phone number is kept as a separate recipient
+  const diffPerson = upsertDispatchHistory(
+    samePerson,
+    {
+      nama: 'SADI WIDIANTO',
+      nomer: '0813-5555-6666',
+      alamat: 'KEC. SUMBERSARI',
+      catatanKhusus: '',
+      nominal: 1500000,
+      dp: 0,
+      isLunas: false,
+    },
+    'pesan orang beda'
+  );
+  assert.equal(diffPerson.length, 2);
+  assert.equal(diffPerson[0].nomer, '0813-5555-6666');
+  assert.equal(diffPerson[1].nomer, '+62 812-1111-9999');
 });
 
