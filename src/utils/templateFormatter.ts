@@ -33,8 +33,12 @@ export function hasDeliveryData(
   );
 }
 
+export function formatRecipientName(name: string): string {
+  return name.trim().toLocaleUpperCase('id-ID');
+}
+
 export function formatDeliveryTemplate(data: DeliveryFormData): string {
-  const namaText = data.nama.trim() || 'NAMA';
+  const namaText = formatRecipientName(data.nama) || 'NAMA';
   const nomerText = data.nomer.trim() || 'NOMER';
   const alamatText = data.alamat.trim();
   const catatanText = data.catatanKhusus.trim();

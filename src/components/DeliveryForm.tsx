@@ -78,9 +78,20 @@ export function DeliveryForm({ form, onChange, onFillSample, onReset }: Delivery
             id="nama"
             type="text"
             value={form.nama}
-            onChange={(e) => onChange((prev) => ({ ...prev, nama: e.target.value }))}
-            placeholder="Contoh: Toko Sinar Jaya / Budi"
-            className="mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+            onChange={(e) => {
+              const input = e.target;
+              const start = input.selectionStart;
+              const end = input.selectionEnd;
+              const upperValue = input.value.toLocaleUpperCase('id-ID');
+              onChange((prev) => ({ ...prev, nama: upperValue }));
+              if (start !== null && end !== null) {
+                window.requestAnimationFrame(() => {
+                  input.setSelectionRange(start, end);
+                });
+              }
+            }}
+            placeholder="Contoh: TOKO SINAR JAYA / BUDI"
+            className="mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm uppercase text-slate-900 placeholder:normal-case placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
           />
         </div>
 

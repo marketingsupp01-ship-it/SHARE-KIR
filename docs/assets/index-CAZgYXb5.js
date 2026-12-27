@@ -12086,8 +12086,11 @@ function calculateRemainingTagihan(nominal, dp = 0) {
 function hasDeliveryData(data, isManualEdit = false, manualText = "") {
 	return Boolean(data.nama.trim() || data.nomer.trim() || data.alamat.trim() || data.catatanKhusus.trim() || data.nominal > 0 || (data.dp || 0) > 0 || data.isLunas || isManualEdit && manualText.trim().length > 0);
 }
+function formatRecipientName(name) {
+	return name.trim().toLocaleUpperCase("id-ID");
+}
 function formatDeliveryTemplate(data) {
-	const namaText = data.nama.trim() || "NAMA";
+	const namaText = formatRecipientName(data.nama) || "NAMA";
 	const nomerText = data.nomer.trim() || "NOMER";
 	const alamatText = data.alamat.trim();
 	const catatanText = data.catatanKhusus.trim();
@@ -12238,12 +12241,21 @@ function DeliveryForm({ form, onChange, onFillSample, onReset }) {
 						id: "nama",
 						type: "text",
 						value: form.nama,
-						onChange: (e) => onChange((prev) => ({
-							...prev,
-							nama: e.target.value
-						})),
-						placeholder: "Contoh: Toko Sinar Jaya / Budi",
-						className: "mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+						onChange: (e) => {
+							const input = e.target;
+							const start = input.selectionStart;
+							const end = input.selectionEnd;
+							const upperValue = input.value.toLocaleUpperCase("id-ID");
+							onChange((prev) => ({
+								...prev,
+								nama: upperValue
+							}));
+							if (start !== null && end !== null) window.requestAnimationFrame(() => {
+								input.setSelectionRange(start, end);
+							});
+						},
+						placeholder: "Contoh: TOKO SINAR JAYA / BUDI",
+						className: "mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm uppercase text-slate-900 placeholder:normal-case placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
 					})] }),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "flex items-center justify-between gap-2",
@@ -14809,7 +14821,7 @@ function App() {
 	};
 	const handleFillSample = () => {
 		setForm({
-			nama: "Toko Sinar Makmur (Pak Hendra)",
+			nama: "TOKO SINAR MAKMUR (PAK HENDRA)",
 			nomer: "081234567890",
 			alamat: "Jl. Raya Bekasi Km 18 No. 42, Cakung, Jakarta Timur\nhttps://maps.google.com/?q=-6.1914,106.9355",
 			catatanKhusus: "Titip ke bagian gudang belakang, hubungi 15 menit sebelum tiba",
@@ -14834,6 +14846,7 @@ function App() {
 	const handleSaveHistory = () => {
 		const newRecord = {
 			...form,
+			nama: formatRecipientName(form.nama),
 			id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
 			createdAt: (/* @__PURE__ */ new Date()).toISOString(),
 			formattedMessage: activeMessage
@@ -14843,7 +14856,10 @@ function App() {
 	};
 	const handleCopyAndReset = async () => {
 		const textToCopy = activeMessage;
-		const snapshotForm = { ...form };
+		const snapshotForm = {
+			...form,
+			nama: formatRecipientName(form.nama)
+		};
 		const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
 		await copyTextSafe(textToCopy);
 		if (shouldSave) {
@@ -14861,7 +14877,7 @@ function App() {
 	};
 	const handleLoadRecord = (record) => {
 		setForm({
-			nama: record.nama,
+			nama: formatRecipientName(record.nama),
 			nomer: record.nomer,
 			alamat: record.alamat,
 			catatanKhusus: record.catatanKhusus,
@@ -14904,7 +14920,7 @@ function App() {
 				nominal: parsedNominal > 0 ? parsedNominal : prev.nominal,
 				dp: parsedDp > 0 ? parsedDp : prev.dp,
 				isLunas: Boolean(data.isLunas),
-				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? data.nama.trim() : prev.nama,
+				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(data.nama) : prev.nama,
 				nomer: prev.nomer.trim() ? prev.nomer : data.nomer?.trim() ? normalizePhoneNumber(data.nomer) : prev.nomer,
 				alamat: data.alamat?.trim() && (!prev.alamat.trim() || !isAlamatManual) ? data.alamat.trim() : prev.alamat
 			}));
@@ -14974,7 +14990,7 @@ function App() {
 				setForm((prev) => ({
 					...prev,
 					alamat: combinedAddress,
-					nama: prev.nama.trim() ? prev.nama : data.nama?.trim() || prev.nama
+					nama: prev.nama.trim() ? prev.nama : data.nama?.trim() ? formatRecipientName(data.nama) : prev.nama
 				}));
 				setIsAlamatManual(true);
 			}
@@ -15023,7 +15039,7 @@ function App() {
 				setForm((prev) => ({
 					...prev,
 					nomer: parsedPhone || prev.nomer,
-					nama: parsedName.trim() && (!prev.nama.trim() || !isNamaManual) ? parsedName.trim() : prev.nama,
+					nama: parsedName.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(parsedName) : prev.nama,
 					alamat: parsedAddress && !prev.alamat.trim() ? parsedAddress : prev.alamat
 				}));
 				setContactUpload({
@@ -15064,13 +15080,13 @@ function App() {
 			setForm((prev) => ({
 				...prev,
 				nomer: normalizedPhone || prev.nomer,
-				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? data.nama.trim() : prev.nama
+				nama: data.nama?.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(data.nama) : prev.nama
 			}));
 			setContactUpload({
 				loading: false,
 				previewUrl: dataUrl,
 				fileName: file.name,
-				summary: data.summary || (data.nama?.trim() && normalizedPhone ? `Terisi: ${data.nama.trim()} · ${normalizedPhone}` : normalizedPhone ? `Nomor penerima terisi: ${normalizedPhone}` : "Kontak berhasil dipindai."),
+				summary: data.summary || (data.nama?.trim() && normalizedPhone ? `Terisi: ${formatRecipientName(data.nama)} · ${normalizedPhone}` : normalizedPhone ? `Nomor penerima terisi: ${normalizedPhone}` : "Kontak berhasil dipindai."),
 				error: null
 			});
 		} catch (error) {
@@ -15093,13 +15109,13 @@ function App() {
 		setForm((prev) => ({
 			...prev,
 			nomer: parsed.phone,
-			nama: parsed.name.trim() && (!prev.nama.trim() || !isNamaManual) ? parsed.name.trim() : prev.nama
+			nama: parsed.name.trim() && (!prev.nama.trim() || !isNamaManual) ? formatRecipientName(parsed.name) : prev.nama
 		}));
 		setContactUpload({
 			loading: false,
 			previewUrl: null,
 			fileName: null,
-			summary: parsed.name ? `Terisi: ${parsed.name} · ${parsed.phone}` : `Nomor penerima terisi: ${parsed.phone}`,
+			summary: parsed.name ? `Terisi: ${formatRecipientName(parsed.name)} · ${parsed.phone}` : `Nomor penerima terisi: ${parsed.phone}`,
 			error: null
 		});
 	};

@@ -22,6 +22,7 @@ import {
 import {
   calculateRemainingTagihan,
   formatDeliveryTemplate,
+  formatRecipientName,
   hasDeliveryData,
   type DeliveryFormData,
 } from './utils/templateFormatter';
@@ -178,7 +179,7 @@ export default function App() {
 
   const handleFillSample = () => {
     setForm({
-      nama: 'Toko Sinar Makmur (Pak Hendra)',
+      nama: 'TOKO SINAR MAKMUR (PAK HENDRA)',
       nomer: '081234567890',
       alamat:
         'Jl. Raya Bekasi Km 18 No. 42, Cakung, Jakarta Timur\nhttps://maps.google.com/?q=-6.1914,106.9355',
@@ -206,6 +207,7 @@ export default function App() {
   const handleSaveHistory = () => {
     const newRecord: DispatchRecord = {
       ...form,
+      nama: formatRecipientName(form.nama),
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       createdAt: new Date().toISOString(),
       formattedMessage: activeMessage,
@@ -216,7 +218,10 @@ export default function App() {
 
   const handleCopyAndReset = async () => {
     const textToCopy = activeMessage;
-    const snapshotForm = { ...form };
+    const snapshotForm = {
+      ...form,
+      nama: formatRecipientName(form.nama),
+    };
     const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
 
     await copyTextSafe(textToCopy);
@@ -238,7 +243,7 @@ export default function App() {
 
   const handleLoadRecord = (record: DispatchRecord) => {
     setForm({
-      nama: record.nama,
+      nama: formatRecipientName(record.nama),
       nomer: record.nomer,
       alamat: record.alamat,
       catatanKhusus: record.catatanKhusus,
@@ -293,7 +298,7 @@ export default function App() {
         isLunas: Boolean(data.isLunas),
         nama:
           data.nama?.trim() && (!prev.nama.trim() || !isNamaManual)
-            ? data.nama.trim()
+            ? formatRecipientName(data.nama)
             : prev.nama,
         nomer: prev.nomer.trim()
           ? prev.nomer
@@ -398,7 +403,11 @@ export default function App() {
         setForm((prev) => ({
           ...prev,
           alamat: combinedAddress,
-          nama: prev.nama.trim() ? prev.nama : (data.nama?.trim() || prev.nama),
+          nama: prev.nama.trim()
+            ? prev.nama
+            : data.nama?.trim()
+              ? formatRecipientName(data.nama)
+              : prev.nama,
         }));
         setIsAlamatManual(true);
       }
@@ -461,7 +470,7 @@ export default function App() {
           nomer: parsedPhone || prev.nomer,
           nama:
             parsedName.trim() && (!prev.nama.trim() || !isNamaManual)
-              ? parsedName.trim()
+              ? formatRecipientName(parsedName)
               : prev.nama,
           alamat: parsedAddress && !prev.alamat.trim() ? parsedAddress : prev.alamat,
         }));
@@ -515,7 +524,7 @@ export default function App() {
         nomer: normalizedPhone || prev.nomer,
         nama:
           data.nama?.trim() && (!prev.nama.trim() || !isNamaManual)
-            ? data.nama.trim()
+            ? formatRecipientName(data.nama)
             : prev.nama,
       }));
 
@@ -526,7 +535,7 @@ export default function App() {
         summary:
           data.summary ||
           (data.nama?.trim() && normalizedPhone
-            ? `Terisi: ${data.nama.trim()} · ${normalizedPhone}`
+            ? `Terisi: ${formatRecipientName(data.nama)} · ${normalizedPhone}`
             : normalizedPhone
               ? `Nomor penerima terisi: ${normalizedPhone}`
               : 'Kontak berhasil dipindai.'),
@@ -556,7 +565,7 @@ export default function App() {
       nomer: parsed.phone,
       nama:
         parsed.name.trim() && (!prev.nama.trim() || !isNamaManual)
-          ? parsed.name.trim()
+          ? formatRecipientName(parsed.name)
           : prev.nama,
     }));
 
@@ -565,7 +574,7 @@ export default function App() {
       previewUrl: null,
       fileName: null,
       summary: parsed.name
-        ? `Terisi: ${parsed.name} · ${parsed.phone}`
+        ? `Terisi: ${formatRecipientName(parsed.name)} · ${parsed.phone}`
         : `Nomor penerima terisi: ${parsed.phone}`,
       error: null,
     });

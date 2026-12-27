@@ -14,6 +14,7 @@ import {
   buildWhatsAppUrl,
   calculateRemainingTagihan,
   formatDeliveryTemplate,
+  formatRecipientName,
   hasDeliveryData,
 } from './templateFormatter';
 import {
@@ -244,10 +245,10 @@ test('formatDeliveryTemplate outputs exact BELUM LUNAS and SUDAH LUNAS templates
     isLunas: false,
   });
 
-  assert.ok(belumLunas.includes('Untuk kiriman atas nama\nBudi Santoso'));
+  assert.ok(belumLunas.includes('Untuk kiriman atas nama\nBUDI SANTOSO'));
   assert.ok(belumLunas.includes('CATATAN KHUSUS : Hubungi sebelum bongkar'));
   assert.ok(belumLunas.includes('Alamat :\nJl. Sudirman No. 45, Jakarta Selatan'));
-  assert.ok(belumLunas.includes('No Penerima :\nBudi Santoso\n081234567890'));
+  assert.ok(belumLunas.includes('No Penerima :\nBUDI SANTOSO\n081234567890'));
   assert.ok(belumLunas.includes('BELUM LUNAS. Tagihan yang harus dibayar Rp 1.500.000'));
   assert.ok(belumLunas.includes('Jangan dibongkar sampai ada konfirmasi pembayaran dari sales/kantor.'));
   assert.ok(belumLunas.endsWith('Terima Kasih'));
@@ -335,5 +336,11 @@ test('hasDeliveryData detects empty vs populated forms accurately', () => {
   assert.equal(hasDeliveryData({ ...emptyForm, isLunas: true }), true);
   assert.equal(hasDeliveryData(emptyForm, true, 'Pesan kustom'), true);
   assert.equal(hasDeliveryData(emptyForm, true, '   '), false);
+});
+
+test('formatRecipientName trims and uppercases recipient names', () => {
+  assert.equal(formatRecipientName('  toko sinar makmur (pak hendra)  '), 'TOKO SINAR MAKMUR (PAK HENDRA)');
+  assert.equal(formatRecipientName('Budi Santoso'), 'BUDI SANTOSO');
+  assert.equal(formatRecipientName('   '), '');
 });
 
