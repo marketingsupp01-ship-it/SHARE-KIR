@@ -201,9 +201,30 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: hmrDisabled
+        ? [
+            {
+              name: 'skip-vite-ws-when-hmr-disabled',
+              enforce: 'post',
+              transform(code, id) {
+                if (id.includes('/vite/dist/client/client.mjs')) {
+                  return code.replace(
+                    'transport.connect(createHMRHandler(handleMessage));',
+                    '/* HMR disabled */'
+                  );
+                }
+                return null;
+              },
+            },
+          ]
+        : [],
+      server: {
+        middlewareMode: true,
+        ...(hmrDisabled ? { ws: false } : {}),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
