@@ -22,6 +22,7 @@ import {
 import {
   calculateRemainingTagihan,
   formatDeliveryTemplate,
+  hasDeliveryData,
   type DeliveryFormData,
 } from './utils/templateFormatter';
 import { extractImageInBrowser } from './utils/browserOcr';
@@ -132,6 +133,8 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [history, setHistory] = useState<DispatchRecord[]>(() => loadDispatchHistory());
+  const copyTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
 
   const generatedMessage = useMemo(() => formatDeliveryTemplate(form), [form]);
   const activeMessage = isManualEdit ? manualText : generatedMessage;
@@ -140,10 +143,28 @@ export default function App() {
     saveDispatchHistory(history);
   }, [history]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    };
+  }, []);
+
+  const showCopiedNotice = () => {
+    setCopied(true);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2200);
+  };
+
+  const showSavedNotice = () => {
+    setSavedNotice(true);
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2200);
+  };
+
   const triggerCopy = async (textToCopy = activeMessage) => {
     await copyTextSafe(textToCopy);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    showCopiedNotice();
   };
 
   const handleToggleManualEdit = () => {
@@ -190,8 +211,29 @@ export default function App() {
       formattedMessage: activeMessage,
     };
     setHistory((prev) => [newRecord, ...prev]);
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2000);
+    showSavedNotice();
+  };
+
+  const handleCopyAndReset = async () => {
+    const textToCopy = activeMessage;
+    const snapshotForm = { ...form };
+    const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
+
+    await copyTextSafe(textToCopy);
+
+    if (shouldSave) {
+      const newRecord: DispatchRecord = {
+        ...snapshotForm,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: new Date().toISOString(),
+        formattedMessage: textToCopy,
+      };
+      setHistory((prev) => [newRecord, ...prev]);
+      showSavedNotice();
+    }
+
+    handleReset();
+    showCopiedNotice();
   };
 
   const handleLoadRecord = (record: DispatchRecord) => {
@@ -598,7 +640,7 @@ export default function App() {
 
   return (
     <div id="top" className="min-h-screen bg-slate-50 text-slate-900">
-      <TopBar copied={copied} onCopy={() => triggerCopy()} />
+      <TopBar copied={copied} onCopy={() => void handleCopyAndReset()} />
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         <div className="mb-6">
@@ -705,7 +747,7 @@ export default function App() {
               savedNotice={savedNotice}
               onToggleManualEdit={handleToggleManualEdit}
               onManualTextChange={setManualText}
-              onCopy={() => triggerCopy()}
+              onCopy={() => void handleCopyAndReset()}
               onSaveHistory={handleSaveHistory}
             />
           </div>

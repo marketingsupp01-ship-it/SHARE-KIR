@@ -14,6 +14,7 @@ import {
   buildWhatsAppUrl,
   calculateRemainingTagihan,
   formatDeliveryTemplate,
+  hasDeliveryData,
 } from './templateFormatter';
 import {
   parseContactOcrText,
@@ -315,3 +316,24 @@ test('extractImageFileFromClipboard extracts image files and ignores plain text'
   });
   assert.equal(textOnly, null);
 });
+
+test('hasDeliveryData detects empty vs populated forms accurately', () => {
+  const emptyForm = {
+    nama: '',
+    nomer: '',
+    alamat: '',
+    catatanKhusus: '',
+    nominal: 0,
+    dp: 0,
+    isLunas: false,
+  };
+  assert.equal(hasDeliveryData(emptyForm), false);
+  assert.equal(hasDeliveryData({ ...emptyForm, nama: '   ' }), false);
+  assert.equal(hasDeliveryData({ ...emptyForm, nama: 'Budi' }), true);
+  assert.equal(hasDeliveryData({ ...emptyForm, nominal: 500000 }), true);
+  assert.equal(hasDeliveryData({ ...emptyForm, dp: 100000 }), true);
+  assert.equal(hasDeliveryData({ ...emptyForm, isLunas: true }), true);
+  assert.equal(hasDeliveryData(emptyForm, true, 'Pesan kustom'), true);
+  assert.equal(hasDeliveryData(emptyForm, true, '   '), false);
+});
+

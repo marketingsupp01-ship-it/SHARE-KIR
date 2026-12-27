@@ -111,7 +111,13 @@ export function MessagePreview({
           className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 whitespace-nowrap shrink-0 cursor-pointer"
         >
           {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
-          <span>{copied ? 'Pesan Berhasil Disalin!' : 'Salin Teks Kiriman'}</span>
+          <span>
+            {copied
+              ? savedNotice
+                ? 'Disalin & Tersimpan!'
+                : 'Pesan Berhasil Disalin!'
+              : 'Salin Teks Kiriman'}
+          </span>
         </button>
 
         <div className="grid grid-cols-2 gap-2.5">

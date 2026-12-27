@@ -12083,6 +12083,9 @@ function extractImageFileFromClipboard(clipboardData, defaultName = "nota-clipbo
 function calculateRemainingTagihan(nominal, dp = 0) {
 	return Math.max(0, (Number.isFinite(nominal) ? Math.max(0, Math.round(nominal)) : 0) - (Number.isFinite(dp) ? Math.max(0, Math.round(dp)) : 0));
 }
+function hasDeliveryData(data, isManualEdit = false, manualText = "") {
+	return Boolean(data.nama.trim() || data.nomer.trim() || data.alamat.trim() || data.catatanKhusus.trim() || data.nominal > 0 || (data.dp || 0) > 0 || data.isLunas || isManualEdit && manualText.trim().length > 0);
+}
 function formatDeliveryTemplate(data) {
 	const namaText = data.nama.trim() || "NAMA";
 	const nomerText = data.nomer.trim() || "NOMER";
@@ -12646,7 +12649,7 @@ function MessagePreview({ form, messageText, isManualEdit, copied, savedNotice, 
 					}) : /* @__PURE__ */ import_jsx_runtime.jsx(Copy, {
 						className: "h-4 w-4",
 						"aria-hidden": "true"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: copied ? "Pesan Berhasil Disalin!" : "Salin Teks Kiriman" })]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: copied ? savedNotice ? "Disalin & Tersimpan!" : "Pesan Berhasil Disalin!" : "Salin Teks Kiriman" })]
 				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "grid grid-cols-2 gap-2.5",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
@@ -14771,15 +14774,32 @@ function App() {
 	const [copied, setCopied] = import_react.useState(false);
 	const [savedNotice, setSavedNotice] = import_react.useState(false);
 	const [history, setHistory] = import_react.useState(() => loadDispatchHistory());
+	const copyTimerRef = import_react.useRef(null);
+	const savedTimerRef = import_react.useRef(null);
 	const generatedMessage = import_react.useMemo(() => formatDeliveryTemplate(form), [form]);
 	const activeMessage = isManualEdit ? manualText : generatedMessage;
 	import_react.useEffect(() => {
 		saveDispatchHistory(history);
 	}, [history]);
+	import_react.useEffect(() => {
+		return () => {
+			if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+			if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+		};
+	}, []);
+	const showCopiedNotice = () => {
+		setCopied(true);
+		if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+		copyTimerRef.current = window.setTimeout(() => setCopied(false), 2200);
+	};
+	const showSavedNotice = () => {
+		setSavedNotice(true);
+		if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+		savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2200);
+	};
 	const triggerCopy = async (textToCopy = activeMessage) => {
 		await copyTextSafe(textToCopy);
-		setCopied(true);
-		window.setTimeout(() => setCopied(false), 2e3);
+		showCopiedNotice();
 	};
 	const handleToggleManualEdit = () => {
 		if (!isManualEdit) {
@@ -14819,8 +14839,25 @@ function App() {
 			formattedMessage: activeMessage
 		};
 		setHistory((prev) => [newRecord, ...prev]);
-		setSavedNotice(true);
-		window.setTimeout(() => setSavedNotice(false), 2e3);
+		showSavedNotice();
+	};
+	const handleCopyAndReset = async () => {
+		const textToCopy = activeMessage;
+		const snapshotForm = { ...form };
+		const shouldSave = hasDeliveryData(snapshotForm, isManualEdit, manualText);
+		await copyTextSafe(textToCopy);
+		if (shouldSave) {
+			const newRecord = {
+				...snapshotForm,
+				id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+				formattedMessage: textToCopy
+			};
+			setHistory((prev) => [newRecord, ...prev]);
+			showSavedNotice();
+		}
+		handleReset();
+		showCopiedNotice();
 	};
 	const handleLoadRecord = (record) => {
 		setForm({
@@ -15129,7 +15166,7 @@ function App() {
 		className: "min-h-screen bg-slate-50 text-slate-900",
 		children: [/* @__PURE__ */ import_jsx_runtime.jsx(TopBar, {
 			copied,
-			onCopy: () => triggerCopy()
+			onCopy: () => void handleCopyAndReset()
 		}), /* @__PURE__ */ import_jsx_runtime.jsxs("main", {
 			className: "mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8",
 			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -15235,7 +15272,7 @@ function App() {
 						savedNotice,
 						onToggleManualEdit: handleToggleManualEdit,
 						onManualTextChange: setManualText,
-						onCopy: () => triggerCopy(),
+						onCopy: () => void handleCopyAndReset(),
 						onSaveHistory: handleSaveHistory
 					})
 				})]

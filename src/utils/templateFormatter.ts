@@ -16,6 +16,23 @@ export function calculateRemainingTagihan(nominal: number, dp = 0): number {
   return Math.max(0, safeNominal - safeDp);
 }
 
+export function hasDeliveryData(
+  data: DeliveryFormData,
+  isManualEdit = false,
+  manualText = ''
+): boolean {
+  return Boolean(
+    data.nama.trim() ||
+      data.nomer.trim() ||
+      data.alamat.trim() ||
+      data.catatanKhusus.trim() ||
+      data.nominal > 0 ||
+      (data.dp || 0) > 0 ||
+      data.isLunas ||
+      (isManualEdit && manualText.trim().length > 0)
+  );
+}
+
 export function formatDeliveryTemplate(data: DeliveryFormData): string {
   const namaText = data.nama.trim() || 'NAMA';
   const nomerText = data.nomer.trim() || 'NOMER';
